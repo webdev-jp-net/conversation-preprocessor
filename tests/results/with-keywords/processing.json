@@ -1,0 +1,30 @@
+{
+  "status": "complete",
+  "source": "tests/fixtures/sample.mp4",
+  "device": "cpu",
+  "track": 1,
+  "offset": 0.0,
+  "version": "speech.cpp 0.18.1, C API 4.6",
+  "models": [
+    "haas-ja-v1.0",
+    "haas-ja-v1.0-dialogue"
+  ],
+  "duration": 6.481995,
+  "min_gap": 0.1,
+  "windows": [
+    [
+      0.674,
+      5.822
+    ]
+  ],
+  "review": [
+    0
+  ],
+  "reanalyzed": [
+    0
+  ],
+  "cer": {
+    "primary": 0.0,
+    "final": 0.0
+  }
+}

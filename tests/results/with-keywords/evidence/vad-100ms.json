@@ -1,0 +1,21 @@
+{
+  "file": "tests/results/with-keywords/evidence/mono.wav",
+  "regions": [
+    {
+      "start": 0.674,
+      "end": 1.566
+    },
+    {
+      "start": 1.73,
+      "end": 2.302
+    },
+    {
+      "start": 2.434,
+      "end": 4.574
+    },
+    {
+      "start": 4.77,
+      "end": 5.822
+    }
+  ]
+}

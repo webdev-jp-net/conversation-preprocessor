@@ -1,0 +1,130 @@
+"""Repair a draft in a new directory."""
+import argparse
+import json
+import tempfile
+from pathlib import Path
+from quality import check, gate, render, rows
+from relisten import recognize
+from speakers import revise_speakers, speaker_draft
+from transcribe import MODELS, save, union
+
+PENDING = '原音照合待ち'
+PER_TURN = ('聞き直し','話者未確認','重複候補')
+PER_GROUP = ('区間内の脱落候補','発話交替の欠落','発話欠落・対応ずれ')
+
+
+def targets(issues, turns):
+    ids = {n for key in PER_TURN for n in issues.get(key,[])}
+    groups = {i for key in PER_GROUP for i in issues.get(key,[])}
+    ids.update(n for n,t in enumerate(turns,1) if t.get('segment') in groups)
+    return sorted(ids)
+
+
+def write_draft(dest, turns):
+    md,srt=render(turns)
+    (dest/'transcript.jsonl').write_text(''.join(json.dumps(t,ensure_ascii=False)+'\n' for t in turns))
+    (dest/'transcript.md').write_text(md)
+    (dest/'transcript.srt').write_text(srt)
+
+
+def restore_missing(original, turns):
+    """Reinsert missing whole intervals for review without inventing a speaker."""
+    present={t['segment'] for t in turns}
+    for r in original:
+        if r['id'] in present or any(t['start']<r['end'] and r['start']<t['end'] for t in turns):
+            continue
+        turns.append(dict(segment=r['id'],start=r['start'],end=r['end'],speaker='',
+                          text=r['text'],flags=[PENDING]))
+    turns.sort(key=lambda t:t['start'])
+
+
+def restore_gaps(base, original, turns):
+    offset=json.loads((base/'processing.json').read_text())['offset']
+    speech: list[tuple[float,float]]=[]
+    for label in ('default','100ms'):
+        vad=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
+        speech.extend((offset+r['start'],offset+r['end']) for r in vad['regions'])
+    occupied=union((t['start'],t['end']) for t in turns)
+    for start,end in union(speech):
+        for row in original:
+            a,b=max(start,row['start']),min(end,row['end'])
+            if b-a<.09999:
+                continue
+            for x,y in occupied:
+                if x>=b:
+                    break
+                if y<=a:
+                    continue
+                if x-a>=.09999:
+                    turns.append(dict(segment=row['id'],start=a,end=x,speaker='',
+                                      text='［未収録］',flags=['gap']))
+                a=max(a,y)
+            if b-a>=.09999:
+                turns.append(dict(segment=row['id'],start=a,end=b,speaker='',
+                                  text='［未収録］',flags=['gap']))
+    turns.sort(key=lambda t:t['start'])
+
+
+def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', reuse=False,audit=False,prepare_only=False):
+    if dest.exists():
+        raise FileExistsError(dest)
+    original=rows(base/'transcript.jsonl')
+    if draft==base:
+        turns,anchors=speaker_draft(base,original)
+    else:
+        turns=rows(draft/'transcript.jsonl')
+        speakers=draft/'speakers.json'
+        anchors=json.loads(speakers.read_text()) if speakers.exists() else {}
+    restore_missing(original,turns)
+    if draft!=base:
+        restore_gaps(base,original,turns)
+        revise_speakers(base,turns,anchors)
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as td:
+        stage=Path(td)/'draft'
+        stage.mkdir()
+        save(stage/'speakers.json',anchors)
+        write_draft(stage,turns)
+        ids=[] if prepare_only else targets(check(base,stage,reference),turns)
+        # Keep the original reading until Codex compares the alternatives with the recording.
+        by_id={row['id']:row for row in original}
+        for n in ids:
+            t=turns[n-1]
+            interval=[t['start'],t['end']]
+            if t.get('recognized_interval',interval)!=interval:
+                t.pop('alternatives',None)
+            if t.get('alternatives'):
+                continue
+            row=by_id.get(t['segment'])
+            if row and interval==[row['start'],row['end']]:
+                t['alternatives']=[{k:c[k] for k in ('model','condition','text')}
+                                   for c in row.get('candidates',[])
+                                   if all(k in c for k in ('model','condition','text'))]
+                t['recognized_interval']=interval
+        pending=[n for n in ids if not turns[n-1].get('alternatives')]
+        if pending:
+            for n,model,kind,text in infer(base,turns,pending,'close',MODELS if audit else MODELS[:1],device):
+                t=turns[n-1]
+                t['recognized_interval']=[t['start'],t['end']]
+                t.setdefault('alternatives',[]).append(dict(model=model,condition=kind,text=text))
+        if ids:
+            write_draft(stage,turns)
+        if reuse and draft!=base and turns==rows(draft/'transcript.jsonl') and speakers.exists() and anchors==json.loads(speakers.read_text()) and all(
+                (draft/name).exists() and (draft/name).read_bytes()==(stage/name).read_bytes()
+                for name in ['transcript.md','transcript.srt']):
+            print(draft)
+            return 0 if prepare_only else gate(base,draft,reference)
+        stage.rename(dest)
+        print(dest)
+    return 0 if prepare_only else gate(base,dest,reference)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('base',type=Path)
+    parser.add_argument('dest',type=Path)
+    parser.add_argument('--draft',type=Path)
+    parser.add_argument('--reference',type=Path)
+    parser.add_argument('--device',default='cpu')
+    args=parser.parse_args()
+    raise SystemExit(improve(args.base,args.draft or args.base,args.dest,args.reference,device=args.device))

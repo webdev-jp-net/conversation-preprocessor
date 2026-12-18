@@ -1,0 +1,147 @@
+"""Regression checks for the delivery gate, using only a disposable fixture."""
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from quality import check, gate, has_blockers, render
+from transcribe import ROOT, save
+
+
+class QualityTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)/'initial'
+        self.draft = Path(tmp.name)/'draft'
+        self.ref = ROOT/'tests/fixtures/ref.txt'
+        shutil.copytree(ROOT/'tests/results/baseline', self.base)
+        self.draft.mkdir()
+        self.turns: list[dict] = [dict(segment=0, start=.674, end=5.822, speaker='Kyoko',
+                           text=self.ref.read_text().strip())]
+        save(self.draft/'speakers.json', {'Kyoko':[1.0]})
+        self.write()
+
+    def write(self):
+        md, srt = render(self.turns)
+        (self.draft/'transcript.jsonl').write_text(''.join(json.dumps(t)+'\n' for t in self.turns))
+        (self.draft/'transcript.md').write_text(md)
+        (self.draft/'transcript.srt').write_text(srt)
+
+    def issues(self):
+        return check(self.base,self.draft,self.ref)
+
+    def test_screen_release(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from review import finish
+
+        work = self.base.parent/'work'
+        work.mkdir()
+        replies = [
+            {'done': True},
+            {'preview': [1, 2]},
+            {'screens': {'1': [{'at': 1}, {'at': 2, 'cursor': [12, 18]}]}},
+            {'done': True},
+        ]
+        with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))):
+            self.assertEqual(finish(self.base, self.draft, work, self.ref), 0)
+        output = work.parent/'output'
+        for at in (1000, 2000):
+            name = f'screens/{at}.png'
+            self.assertIn(name, (output/'transcript.md').read_text())
+            self.assertTrue((output/name).is_file())
+        self.assertEqual((output/'transcript.srt').read_bytes(), (self.draft/'transcript.srt').read_bytes())
+
+    def test_screen_timing(self):
+        self.turns[0]['screens'] = [{'at': .5}, {'at': 1}, {'at': 5.822}]
+        md, _ = render(self.turns)
+        self.assertIn('発言前の参考画面 00:00:00.500', md)
+        self.assertIn('[00:00:01.000]', md)
+        self.assertIn('発言後の参考画面 00:00:05.822', md)
+
+    def test_screen_reference(self):
+        original_srt = (self.draft/'transcript.srt').read_text()
+        self.turns[0]['screens'] = [{'at': 1.25, 'cursor': [10, 20]}]
+        (self.draft/'screens').mkdir()
+        shutil.copyfile(ROOT/'tests/fixtures/slide.png', self.draft/'screens/1250.png')
+        self.write()
+        self.assertIn('](screens/1250.png)', (self.draft/'transcript.md').read_text())
+        self.assertEqual(original_srt, (self.draft/'transcript.srt').read_text())
+        self.assertFalse(has_blockers(self.issues()))
+        self.turns[0]['screens'][0]['cursor'] = [99999, 20]
+        self.write()
+        with self.assertRaisesRegex(ValueError, '画面外'):
+            self.issues()
+
+    def test_clean(self):
+        self.assertEqual(self.issues(),{})
+
+    def test_no_release_on_first_pass(self):
+        self.assertIn('原音照合前',check(self.base,self.base))
+
+    def test_speaker(self):
+        self.turns[0]['speaker']='別人'
+        self.write()
+        self.assertIn('話者未確認',self.issues())
+
+    def test_missing_middle(self):
+        self.turns[0]['text']='こんにちは。明日は晴れです。'
+        self.write()
+        self.assertNotIn('区間内の脱落候補',self.issues())
+        self.assertIn('区間内の脱落候補',check(self.base,self.draft,self.ref,check_deletions=True))
+
+    def test_gap(self):
+        self.turns[0]['end']=3
+        self.write()
+        self.assertNotIn('発話検出の未収録',self.issues())
+        self.assertIn('発話検出の未収録',check(self.base,self.draft,self.ref,check_gaps=True))
+
+    def test_verified_overlap(self):
+        self.turns.append(dict(self.turns[0],speaker='B',text='はい。',start=3,end=3.5,overlap=True))
+        save(self.draft/'speakers.json',{'Kyoko':[1.0],'B':[3.2]})
+        self.write()
+        self.assertNotIn('時刻逆転・重複・範囲外',self.issues())
+        self.assertEqual((self.draft/'transcript.srt').read_text().count('-->'),1)
+        self.assertIn('B　はい。',(self.draft/'transcript.srt').read_text())
+
+    def test_overlap(self):
+        self.turns.append(self.turns[0].copy())
+        self.write()
+        self.assertIn('時刻逆転・重複・範囲外',self.issues())
+
+    def test_optional_dialogue(self):
+        (self.base/'evidence/00000/raw-haas-ja-v1.0-dialogue.json').unlink()
+        self.assertFalse(has_blockers(self.issues()))
+
+    def test_missing_audio_condition(self):
+        (self.base/'evidence/00000/clean-haas-ja-v1.0.json').unlink()
+        self.assertIn('認識失敗',self.issues())
+
+    def test_mismatch(self):
+        (self.draft/'transcript.srt').write_text('古い字幕')
+        self.assertIn('出力不一致',self.issues())
+
+    def test_unknown(self):
+        self.turns[0]['text']='［不明瞭］'
+        self.write()
+        self.assertIn('聞き直し',self.issues())
+
+    def test_review_notes_allow_output(self):
+        self.turns[0].update(speaker='',text='［音切れ］'+self.ref.read_text().strip())
+        save(self.draft/'speakers.json',{})
+        self.write()
+        issues=check(self.base,self.draft)
+        self.assertIn('話者未確認',issues)
+        self.assertIn('聞き直し',issues)
+        self.assertFalse(has_blockers({k:issues[k] for k in ['話者未確認','聞き直し']}))
+        self.assertTrue(has_blockers({**issues,'出力不一致':['字幕']}))
+
+    def test_corrupt(self):
+        (self.draft/'transcript.jsonl').write_text('{')
+        self.assertEqual(gate(self.base,self.draft,self.ref),2)
+
+
+if __name__=='__main__':
+    unittest.main()

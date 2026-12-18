@@ -1,0 +1,22 @@
+Loaded silero-vad on CPU in 0.01 s
+test/base/evidence/mono.wav: 6.50 s of audio in 0.010 s, RTFx 664, 4 regions
+Loaded silero-vad on CPU in 0.01 s
+test/base/evidence/mono.wav: 6.50 s of audio in 0.010 s, RTFx 663, 4 regions
+Loaded Haas-ja-v1.0 on CPU in 0.12 s
+test/base/evidence/00000/raw.wav: 5.71 s of audio in 0.338 s, RTFx 16.9
+Loaded Haas-ja-v1.0-dialogue on CPU in 0.12 s
+test/base/evidence/00000/raw.wav: 5.71 s of audio in 0.337 s, RTFx 16.9
+Loaded NVIDIA-NemotronLabs-RE-USE on CPU in 0.02 s
+test/base/evidence/00000/raw.wav to test/base/evidence/00000/clean.wav: 5.71 s of audio at 16000 Hz in 36.563 s, RTFx 0.16
+Loaded Haas-ja-v1.0 on CPU in 0.12 s
+test/base/evidence/00000/gain.wav: 5.71 s of audio in 0.460 s, RTFx 12.4
+Loaded Haas-ja-v1.0-dialogue on CPU in 0.12 s
+test/base/evidence/00000/gain.wav: 5.71 s of audio in 0.455 s, RTFx 12.6
+Loaded Haas-ja-v1.0 on CPU in 0.13 s
+test/base/evidence/00000/clean.wav: 5.71 s of audio in 0.466 s, RTFx 12.2
+Loaded Haas-ja-v1.0-dialogue on CPU in 0.13 s
+test/base/evidence/00000/clean.wav: 5.71 s of audio in 0.481 s, RTFx 11.9
+Loaded Haas-ja-v1.0 on CPU in 0.11 s
+test/base/evidence/00000/shift.wav: 5.75 s of audio in 0.452 s, RTFx 12.7
+Loaded Haas-ja-v1.0-dialogue on CPU in 0.12 s
+test/base/evidence/00000/shift.wav: 5.75 s of audio in 0.470 s, RTFx 12.2

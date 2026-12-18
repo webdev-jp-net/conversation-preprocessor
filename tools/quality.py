@@ -1,0 +1,290 @@
+"""Validate a single recording. Exit 2 means the draft needs more work."""
+import argparse
+import json
+import math
+import re
+import shutil
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+from transcribe import MODELS, cer, missing, norm, stamp
+
+
+def rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def screen_path(screen):
+    at = screen['at']
+    if type(at) not in (float, int) or not math.isfinite(at) or at < 0:
+        raise ValueError('画面の時刻が不正です')
+    return f"screens/{round(at * 1000)}.png"
+
+
+def screen_note(screen, turn):
+    label = stamp(screen['at']).replace(',', '.')
+    if screen['at'] < turn['start']:
+        label = '発言前の参考画面 ' + label
+    elif screen['at'] >= turn['end']:
+        label = '発言後の参考画面 ' + label
+    if 'cursor' in screen:
+        x, y = screen['cursor']
+        if any(type(value) is not int or value < 0 for value in (x, y)):
+            raise ValueError('カーソル位置が不正です')
+        label += f' カーソル 左から{x}px・上から{y}px'
+    return f"[{label}]({screen_path(screen)})"
+
+
+def render(turns):
+    paragraphs, cues = [], []
+    groups: list[tuple[float,float,list[str]]] = []
+    # Keep source boundaries for alignment, join confirmed continuations for readers.
+    display: list[dict] = []
+    for t in turns:
+        if (t.get('join_previous') and display and t.get('speaker')
+                and t['speaker']==display[-1]['speaker']
+                and not (t.get('overlap') or display[-1].get('overlap'))
+                and t['start']>=display[-1]['end']):
+            if t.get('screens'):
+                display[-1]['screens'] = display[-1].get('screens', []) + t['screens']
+            display[-1]['text']+=t['text']
+            display[-1]['end']=t['end']
+        else:
+            display.append(t.copy())
+    for turn in display:
+        start, end = stamp(turn['start']), stamp(turn['end'])
+        speaker = turn.get('speaker') or '話者未特定'
+        text = turn['text']
+        paragraphs.append(f"**{start[:8]}　{speaker}**  \n{text}")
+        if turn.get('screens'):
+            links = '・'.join(screen_note(item, turn) for item in turn['screens'])
+            paragraphs[-1] += f'  \n［画面参照 {links}］'
+        line=f'{speaker}　{text}'
+        if groups and turn.get('overlap') and turn['start']<groups[-1][1]:
+            a,b,lines=groups[-1]
+            groups[-1]=(a,max(b,turn['end']),lines+[line])
+        else:
+            groups.append((turn['start'],turn['end'],[line]))
+    for i,(a,b,lines) in enumerate(groups,1):
+        cues.append(f"{i}\n{stamp(a)} --> {stamp(b)}\n"+'\n'.join(lines)+'\n')
+    return '\n\n'.join(paragraphs)+'\n', '\n'.join(cues)
+
+
+def longest_deletion(source: str, result: str) -> int:
+    """Count consecutive deletions in a minimum-cost character alignment."""
+    if source == result:
+        return 0
+    # Each cell holds edit cost, trailing deletions and longest deletion.
+    previous=[(j,0,0) for j in range(len(result)+1)]
+    for i,c in enumerate(source,1):
+        current=[(i,i,i)]
+        for j,d in enumerate(result,1):
+            diag,_,peak=previous[j-1]
+            above,run,prior=previous[j]
+            left,_,other=current[-1]
+            # Prefer a substitution over deleting and reinserting nearby text.
+            current.append(min(((diag+(c!=d),0,peak),
+                                (above+1,run+1,max(prior,run+1)),
+                                (left+1,0,other)),key=lambda item:item[0]))
+        previous=current
+    return previous[-1][2]
+
+
+def check(base: Path, draft: Path, reference=None, *, check_deletions=False, check_gaps=False):
+    issues: dict[str, list] = defaultdict(list)
+    log = json.loads((base/'processing.json').read_text())
+    duration = float(log['duration'])
+    if log['status'] != 'complete' or not Path(log['source']).is_file() or not 0 < duration < math.inf:
+        issues['原本または処理状態'].append('全体')
+    original = rows(base/'transcript.jsonl')
+    turns = rows(draft/'transcript.jsonl')
+    if not original or not turns:
+        issues['空の文字起こし'].append('全体')
+    ids = {r['id'] for r in original}
+    if len(ids) != len(original):
+        issues['重複ID'].append('原データ')
+    for i, (a,b) in enumerate(log['windows']):
+        ev = base/'evidence'/f'{i:05}'
+        raw = json.loads((ev/'review.json').read_text())
+        if raw['id'] != i or i not in ids:
+            issues['認識区間欠落'].append(i)
+        conditions = ['raw']
+        if i in log['reanalyzed'] or (log.get('pipeline')!='two-pass' and raw['reasons']):
+            conditions += ['gain','clean','shift']
+            if not (ev/'frame.png').is_file():
+                issues['画面欠落'].append(i)
+        for cond in conditions:
+            models=log.get('models') or MODELS
+            if cond=='clean':
+                models=[c['model'] for c in raw.get('candidates',[]) if c['condition']=='clean'] or models
+            for model in models[:1]:
+                path = ev/f'{cond}-{model}.json'
+                if not path.is_file() or json.loads(path.read_text()).get('stop') != 'complete':
+                    issues['認識失敗'].append(f'{i}/{cond}/{model}')
+    # A transcript must account for each original interval, including very short replies.
+    by_id: dict = defaultdict(list)
+    last = 0.0
+    speakers = json.loads((draft/'speakers.json').read_text()) if (draft/'speakers.json').exists() else {}
+    if draft != base:
+        owners: dict = {}
+        for name, times in speakers.items():
+            for x in times:
+                if not isinstance(x,(int,float)) or not 0 <= x < duration or not any(
+                        t['speaker']==name and t['start']<=x<=t['end'] for t in turns):
+                    issues['話者照合時刻の不一致'].append(name)
+                if x in owners and owners[x]!=name:
+                    issues['同時刻の話者矛盾'].append(x)
+                owners[x]=name
+    for n,t in enumerate(turns,1):
+        a,b = t['start'],t['end']
+        simultaneous = (n>1 and t.get('overlap') is True and turns[n-2]['start'] <= a < turns[n-2]['end']
+                        and bool(t.get('speaker')) and bool(turns[n-2].get('speaker'))
+                        and t['speaker']!=turns[n-2]['speaker'])
+        if not 0<=a<b<=duration or (a<last and not simultaneous) or stamp(a)==stamp(b):
+            issues['時刻逆転・重複・範囲外'].append(n)
+        last=max(last,b)
+        key=t.get('segment',t.get('id'))
+        by_id[key].append(t)
+        if key not in ids:
+            issues['存在しない区間'].append(n)
+        name=t.get('speaker','').strip()
+        anchors=speakers.get(name,[])
+        if not name or re.search('不明|未特定|^話者|^Speaker',name,re.I) or not any(
+            isinstance(x,(int,float)) and 0<=x<duration for x in anchors):
+            issues['話者未確認'].append(n)
+        if not norm(t['text']):
+            issues['空の文字起こし'].append(n)
+        elif t.get('flags') or re.search(
+                '不明瞭|聞き取|要確認|音切れ|候補[：:]|［|…{2}|／',t['text']):
+            issues['聞き直し'].append(n)
+        if n>1 and name==turns[n-2].get('speaker') and norm(t['text'])==norm(turns[n-2]['text']) and len(norm(t['text']))>8:
+            issues['重複候補'].append(n)
+    for r in original:
+        group=by_id[r['id']]
+        if not group or any(t['start']<r['start']-.3 or t['end']>r['end']+.3 for t in group):
+            issues['発話欠落・対応ずれ'].append(r['id'])
+        if draft != base:
+            for c in r.get('candidates',[]):
+                if c.get('source') and not (base/c['source']).is_file():
+                    issues['候補ファイル欠落'].append(r['id'])
+            # Compare within the interval too: a single broad timestamp can hide lost words.
+            text=norm(''.join(t['text'] for t in group))
+            prior=norm(re.sub(r'［[^］]*］','',r['text']))
+            if len(group)<len(r['text'].split('／')):
+                issues['発話交替の欠落'].append(r['id'])
+            if check_deletions and longest_deletion(prior,text)>=4:
+                issues['区間内の脱落候補'].append(r['id'])
+    if check_gaps:
+        spans: list[tuple[float,float]]=[]
+        for label in ['default','100ms']:
+            data=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
+            spans.extend((s['start']+log['offset'],s['end']+log['offset']) for s in data['regions'])
+        for a,b in sorted(set(missing(spans,turns))):
+            if b-a>=.09999:
+                issues['発話検出の未収録'].append(stamp(a))
+    if draft!=base and log.get('cer') and not reference:
+        issues['検証素材の正解文未指定'].append('--reference')
+    if draft==base:
+        issues['原音照合前'].append('一次認識')
+    else:
+        for turn in turns:
+            for screen in turn.get('screens', []):
+                path = draft / screen_path(screen)
+                with path.open('rb') as file:
+                    header = file.read(24)
+                if header[:8] != b'\x89PNG\r\n\x1a\n' or screen['at'] >= log['duration']:
+                    raise ValueError(f'画面参照が不正です {path}')
+                if 'cursor' in screen:
+                    x, y = screen['cursor']
+                    if x >= int.from_bytes(header[16:20], 'big') or y >= int.from_bytes(header[20:24], 'big'):
+                        raise ValueError(f'カーソルが画面外です {path}')
+        md,srt=render(turns)
+        for name,expected in [('transcript.md',md),('transcript.srt',srt)]:
+            if (draft/name).read_text()!=expected:
+                issues['出力不一致'].append(name)
+    if reference:
+        gold=reference.read_text()
+        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns))>0:
+            issues['正解文と相違'].append('検証素材')
+    return dict(issues)
+
+
+# Keep these findings available for correction without blocking the whole recording.
+ADVISORY = {
+    '聞き直し', '話者未確認', '区間内の脱落候補', '重複候補', '発話検出の未収録',
+    '画面欠落', '候補ファイル欠落',
+}
+
+
+def has_blockers(issues):
+    return bool(issues.keys() - ADVISORY)
+
+
+def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False):
+    try:
+        issues=check(base,draft,reference,check_deletions=check_deletions,check_gaps=check_gaps)
+    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError) as exc:
+        issues={'検査不能':[str(exc)]}
+    for label,items in issues.items():
+        prefix = '参考 ' if label in ADVISORY else ''
+        print(f'{prefix}{label} ({len(items)})', *items)
+    if has_blockers(issues):
+        print('保留')
+        return 2
+    print('出力可（確認項目あり）' if issues else '自動検査通過')
+    return 0
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('base',type=Path)
+    p.add_argument('--draft',type=Path)
+    p.add_argument('--reference',type=Path)
+    p.add_argument('--check-gaps',action='store_true',help='発話検出と本文の100ミリ秒以上の空白を確認')
+    p.add_argument('--check-deletions',action='store_true')
+    p.add_argument('--render',action='store_true')
+    p.add_argument('--publish',type=Path)
+    p.add_argument('--summary', help='台帳に掲載する会話の要約')
+    p.add_argument('--improve',type=Path,help='保留箇所を別の版で再認識し、訂正して再検査する')
+    p.add_argument('--device',default='cpu')
+    args=p.parse_args()
+    base=args.base.resolve()
+    draft=args.draft.resolve() if args.draft else base
+    if args.improve:
+        if args.publish or args.render:
+            p.error('改善と確定版の出力・再描画は別々に指定してください')
+        from improve import improve
+        return improve(base,draft,args.improve,args.reference,device=args.device)
+    if args.render:
+        if draft==base:
+            p.error('原データとは別の改訂先を指定してください')
+        md,srt=render(rows(draft/'transcript.jsonl'))
+        (draft/'transcript.md').write_text(md)
+        (draft/'transcript.srt').write_text(srt)
+    code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps)
+    if not code and args.publish:
+        dest=args.publish.resolve()
+        if dest.exists():
+            p.error('既存版は上書きできません')
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            stage=Path(temp)/'release'
+            stage.mkdir()
+            for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
+                shutil.copyfile(draft/name,stage/name)
+            for turn in rows(draft/'transcript.jsonl'):
+                for screen in turn.get('screens', []):
+                    path = screen_path(screen)
+                    (stage/'screens').mkdir(exist_ok=True)
+                    if not (stage/path).exists():
+                        shutil.copyfile(draft/path, stage/path)
+            if args.summary:
+                summary = " ".join(args.summary.split())
+                (stage/"summary.txt").write_text(summary + "\n", encoding="utf-8")
+            stage.rename(dest)
+    return code
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

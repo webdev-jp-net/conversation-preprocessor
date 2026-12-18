@@ -1,0 +1,74 @@
+import subprocess
+import unittest
+from urllib.request import Request, urlopen
+from pathlib import Path
+from drive_auth import authorize
+from drive_media import drive_reader, serve
+from unittest.mock import patch
+from io import BytesIO
+import os
+
+
+class StreamTest(unittest.TestCase):
+    def test_keychain_reuse_after_restart(self):
+        with patch('drive_auth.load_client', return_value=dict(client_id='test', client_secret='test')), \
+             patch('drive_auth.read_refresh', side_effect=[None, 'saved']), \
+             patch('drive_auth.save_refresh') as save, \
+             patch('drive_auth.request_consent', return_value=dict(grant_type='authorization_code')) as consent, \
+             patch('drive_auth.build_opener') as opener:
+            opener.return_value.open.side_effect = [
+                BytesIO(b'{"access_token":"one","refresh_token":"saved","expires_in":3600}'),
+                BytesIO(b'{"access_token":"two","expires_in":3600}'),
+            ]
+            self.assertEqual(authorize('keychain')(), 'one')
+            self.assertEqual(authorize('keychain')(), 'two')
+            consent.assert_called_once()
+            save.assert_called_once_with('test', 'saved')
+
+    def test_missing_auth(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, '認証'):
+                drive_reader('sample', 64, 'checksum')
+
+    def test_partial_read(self):
+        class Response(BytesIO):
+            status = 206
+            headers: dict[str, str] = {}
+
+        payload = (Path(__file__).resolve().parents[1]/'tests/fixtures/sample.mp4').read_bytes()
+        size = len(payload)
+        def reply(req, timeout):
+            self.assertEqual(req.get_header('Authorization'), 'Bearer test')
+            if 'fields=' in req.full_url:
+                return Response(('{"size":%d,"md5Checksum":"checksum"}' % size).encode())
+            self.assertIn('/files/sample?', req.full_url)
+            a,b = map(int,req.get_header('Range')[6:].split('-'))
+            result = Response(payload[a:b+1])
+            result.headers = {'Content-Range': f'bytes {a}-{b}/{size}'}
+            return result
+
+        with patch.dict(os.environ, GOOGLE_DRIVE_ACCESS_TOKEN='test'), patch('drive_media.build_opener') as opener:
+            opener.return_value.open.side_effect = reply
+            read = drive_reader('sample', size, 'checksum')
+            self.assertEqual(read(50,99),payload[50:100])
+            self.assertNotIn('GOOGLE_DRIVE_ACCESS_TOKEN', os.environ)
+
+    def test_seek(self):
+        path = Path(__file__).resolve().parents[1]/'tests/fixtures/sample.mp4'
+        data = path.read_bytes()
+        server, url = serve(len(data), lambda a,b: data[a:b+1])
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with urlopen(Request(url, headers={'Range':'bytes=50-99'})) as response:
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.read(), data[50:100])
+        for opts in (['-vn','-f','s16le'], ['-frames:v','1','-f','rawvideo']):
+            def decode(source):
+                return subprocess.check_output(['ffmpeg','-v','error','-ss','2','-i',source,'-t','1',*opts,'-'])
+            expected = decode(path)
+            self.assertTrue(expected)
+            self.assertEqual(expected, decode(url))
+
+
+if __name__ == '__main__':
+    unittest.main()
