@@ -304,8 +304,6 @@ if __name__=='__main__':
         meeting = video.parent.parent if video.parent.name=='source' and video.name in ('recording.mp4','recording.drive.json') else None
         work = meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work'
         base=work/'initial'
-        if meeting and not base.exists() and (meeting/'output/processing.json').is_file():
-            base=meeting/'output'
         prior=json.loads((base/'processing.json').read_text()) if (base/'processing.json').is_file() else {}
         if prior.get('source') and Path(prior['source']).resolve()!=video:
             p.error('同名の別録画があります。出力先を指定してください')

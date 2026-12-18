@@ -8,17 +8,17 @@ from list_recordings import current_recording, participants
 
 
 class ParticipantNamesTest(unittest.TestCase):
-    def test_legacy_transcript_path(self) -> None:
+    def test_work_revision_is_not_listed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             output = folder / "output"
             output.mkdir()
-            (output / "transcript.md").touch()
-            (output / "processing.json").touch()
             revision = folder / "work" / "review-v13"
             revision.mkdir(parents=True)
             (revision / "transcript.md").touch()
-            self.assertEqual(current_recording(folder), revision)
+            self.assertIsNone(current_recording(folder))
+            (output / "transcript.md").touch()
+            self.assertEqual(current_recording(folder), output)
 
     def test_first_recording_without_history(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

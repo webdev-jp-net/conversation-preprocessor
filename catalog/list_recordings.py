@@ -23,11 +23,7 @@ def current_recording(folder: Path) -> Path | None:
     published = latest(output, "v")
     if published:
         return published
-    if not (output / "transcript.md").is_file():
-        return None
-    if (output / "processing.json").is_file():
-        return latest(folder / "work", "review-v") or output
-    return output
+    return output if (output / "transcript.md").is_file() else None
 
 
 def participants(path: Path) -> str:
