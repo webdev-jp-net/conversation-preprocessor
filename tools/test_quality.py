@@ -32,6 +32,44 @@ class QualityTest(unittest.TestCase):
     def issues(self):
         return check(self.base,self.draft,self.ref)
 
+    def test_replace_release_only_after_success(self):
+        from review import publish
+
+        work = self.base.parent/'work'
+        work.mkdir()
+        output = work.parent/'output'
+        legacy = output/'v2'
+        legacy.mkdir(parents=True)
+        (legacy/'transcript.md').write_text('前回')
+        (output/'summary.txt').write_text('古い要約')
+        args = (self.base, self.draft, work, '新しい要約', self.ref, self.draft)
+        (self.draft/'transcript.md').write_text('不一致')
+        self.assertEqual(publish(*args), 2)
+        self.assertEqual((legacy/'transcript.md').read_text(), '前回')
+        self.write()
+        self.assertEqual(publish(*args), 0)
+        self.assertFalse(legacy.exists())
+        self.assertEqual((output/'summary.txt').read_text().strip(), '新しい要約')
+        self.assertEqual(check(self.base, output, self.ref), {})
+        self.assertEqual(publish(*args), 0)
+        self.assertEqual(list(output.glob('v*')), [])
+
+    def test_failed_exchange_preserves_output(self):
+        from quality import install_release
+        from unittest.mock import patch
+
+        output = self.base.parent/'output'
+        output.mkdir()
+        (output/'transcript.md').write_text('前回')
+        with patch('quality.ctypes.CDLL', side_effect=OSError('交換失敗')):
+            with self.assertRaises(OSError):
+                install_release(self.draft, output)
+        self.assertEqual((output/'transcript.md').read_text(), '前回')
+        (output/'notes.txt').write_text('メモ')
+        with self.assertRaises(ValueError):
+            install_release(self.draft, output)
+        self.assertEqual((output/'notes.txt').read_text(), 'メモ')
+
     def test_screen_release(self):
         from io import StringIO
         from unittest.mock import patch

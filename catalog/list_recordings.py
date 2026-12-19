@@ -9,20 +9,13 @@ CATALOG = Path(__file__).resolve().parent
 ROOT = CATALOG.parent
 
 
-def latest(folder: Path, prefix: str) -> Path | None:
-    candidates = []
-    for text in folder.glob(f"{prefix}*/transcript.md"):
-        match = re.fullmatch(prefix + r"([0-9]+)", text.parent.name)
-        if match and text.is_file():
-            candidates.append((int(match[1]), text.parent))
-    return max(candidates)[1] if candidates else None
-
-
 def current_recording(folder: Path) -> Path | None:
     output = folder / "output"
-    published = latest(output, "v")
-    if published:
-        return published
+    # Until a legacy recording is republished, its root may contain an older transcript.
+    versions = [file.parent for file in output.glob("v[0-9]*/transcript.md")
+                if re.fullmatch(r"v[0-9]+", file.parent.name) and file.is_file()]
+    if versions:
+        return max(versions, key=lambda path: int(path.name[1:]))
     return output if (output / "transcript.md").is_file() else None
 
 

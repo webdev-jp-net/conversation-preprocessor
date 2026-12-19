@@ -226,12 +226,9 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
 
 
 def publish(base, draft, work, summary, reference, fallback):
-    output=work.parent/'output'
-    dest=output
-    version=2
-    while dest.exists():
-        dest=output/f'v{version}'
-        version+=1
+    dest = work.parent/'output'
+    if work.name.startswith('source-') and work.parent.name == 'work':
+        dest = work.parent.parent/'output'
     args=[sys.executable,str(Path(__file__).with_name('quality.py')),str(base),'--draft',str(draft),'--publish',str(dest)]
     if summary:
         args.extend(["--summary", summary])

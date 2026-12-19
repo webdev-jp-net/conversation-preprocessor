@@ -16,4 +16,6 @@
 
 `recordings/<シリーズIDまたはsingle>/YYYY-MM-DD_HHMM/` の日時は日本時間です。各録画の `source/` に原本または取得情報、`work/` に作業データ、`output/` に成果物があります。
 
+元の録画は変更・削除しません。録画ごとに最新の成果物を1件だけ保持し、再処理が正常に完了した時点で置き換えます。
+
 [AGENTS.md](AGENTS.md) はエージェントの入口です。業務別の指示は [docs/](docs/)、処理ツールは [tools/](tools/)、検証素材は [tests/](tests/)、モデルや依存ソフトは `runtime/` にあります。[初期構築資料](docs/setup/README.md)も参照できます。

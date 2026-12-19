@@ -1,5 +1,8 @@
 """Validate a single recording. Exit 2 means the draft needs more work."""
 import argparse
+import ctypes
+import os
+import sys
 import json
 import math
 import re
@@ -248,6 +251,45 @@ def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False
     return 0
 
 
+def install_release(stage: Path, dest: Path) -> None:
+    if dest.is_symlink():
+        raise ValueError('出力先がシンボリックリンクです')
+    if not dest.exists():
+        stage.rename(dest)
+        return
+
+    # Only replace a managed output tree. Never remove unrelated user files.
+    if dest.name != 'output' or not dest.is_dir():
+        raise ValueError('既存の出力先は output ディレクトリに限ります')
+    files = {'transcript.jsonl', 'transcript.md', 'transcript.srt', 'speakers.json', 'summary.txt'}
+    for entry in dest.rglob('*'):
+        relative = entry.relative_to(dest)
+        if entry.is_symlink():
+            raise ValueError(f'出力先にリンクがあります {relative}')
+        parts = relative.parts
+        if re.fullmatch(r'v[0-9]+', parts[0]):
+            parts = parts[1:]
+        if entry.is_dir() and parts in ((), ('screens',)):
+            continue
+        if entry.is_file() and (len(parts) == 1 and parts[0] in files
+                                or len(parts) == 2 and parts[0] == 'screens'
+                                and re.fullmatch(r'[0-9]+[.]png', parts[1])):
+            continue
+        raise ValueError(f'出力先に管理対象外のファイルがあります {relative}')
+
+    # Exchange directories atomically. TemporaryDirectory then removes the old release.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        result = libc.renamex_np(os.fsencode(stage), os.fsencode(dest), 2)  # RENAME_SWAP
+    elif sys.platform.startswith('linux'):
+        result = libc.renameat2(-100, os.fsencode(stage), -100, os.fsencode(dest), 2)  # RENAME_EXCHANGE
+    else:
+        raise OSError('この環境では成果物の一括置換に対応していません')
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(dest))
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('base',type=Path)
@@ -276,9 +318,9 @@ def main():
         (draft/'transcript.srt').write_text(srt)
     code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps)
     if not code and args.publish:
-        dest=args.publish.resolve()
-        if dest.exists():
-            p.error('既存版は上書きできません')
+        dest = args.publish.parent.resolve() / args.publish.name
+        if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
+            p.error('入力データを含む出力先は置き換えられません')
         dest.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             stage=Path(temp)/'release'
@@ -294,7 +336,7 @@ def main():
             if args.summary:
                 summary = " ".join(args.summary.split())
                 (stage/"summary.txt").write_text(summary + "\n", encoding="utf-8")
-            stage.rename(dest)
+            install_release(stage, dest)
     return code
 
 
