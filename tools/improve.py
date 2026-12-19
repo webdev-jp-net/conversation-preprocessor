@@ -29,9 +29,9 @@ def write_draft(dest, turns):
 
 def restore_missing(original, turns):
     """Reinsert missing whole intervals for review without inventing a speaker."""
-    present={t['segment'] for t in turns}
+    present={t.get('segment') for t in turns if not t.get('reaction')}
     for r in original:
-        if r['id'] in present or any(t['start']<r['end'] and r['start']<t['end'] for t in turns):
+        if r['id'] in present or any(t['start']<r['end'] and r['start']<t['end'] for t in turns if not t.get('reaction')):
             continue
         turns.append(dict(segment=r['id'],start=r['start'],end=r['end'],speaker='',
                           text=r['text'],flags=[PENDING]))
@@ -44,7 +44,7 @@ def restore_gaps(base, original, turns):
     for label in ('default','100ms'):
         vad=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
         speech.extend((offset+r['start'],offset+r['end']) for r in vad['regions'])
-    occupied=union((t['start'],t['end']) for t in turns)
+    occupied=union((t['start'],t['end']) for t in turns if not t.get('reaction'))
     for start,end in union(speech):
         for row in original:
             a,b=max(start,row['start']),min(end,row['end'])
@@ -95,13 +95,13 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
                 t.pop('alternatives',None)
             if t.get('alternatives'):
                 continue
-            row=by_id.get(t['segment'])
+            row=by_id.get(t.get('segment'))
             if row and interval==[row['start'],row['end']]:
                 t['alternatives']=[{k:c[k] for k in ('model','condition','text')}
                                    for c in row.get('candidates',[])
                                    if all(k in c for k in ('model','condition','text'))]
                 t['recognized_interval']=interval
-        pending=[n for n in ids if not turns[n-1].get('alternatives')]
+        pending=[n for n in ids if not turns[n-1].get('alternatives') and not turns[n-1].get('reaction')]
         if pending:
             for n,model,kind,text in infer(base,turns,pending,'close',MODELS if audit else MODELS[:1],device):
                 t=turns[n-1]

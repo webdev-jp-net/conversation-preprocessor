@@ -10,6 +10,7 @@ from drive_media import media
 from improve import targets, write_draft
 from quality import check, rows, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
+from reactions import REACTIONS, collect, merge
 from transcribe import AUDIO_JOIN, save, union
 
 
@@ -165,12 +166,15 @@ def final_review(draft, turns, info, folder):
     raise RuntimeError('最終通読が中断されました')
 
 
-def finish(base, draft, work, reference):
+def finish(base, draft, work, reference, *, scan_reactions=False):
     info=json.loads((base/'processing.json').read_text())
     turns=rows(draft/'transcript.jsonl')
     anchors=json.loads((draft/'speakers.json').read_text())
     versions=[int(p.name[8:]) for p in work.glob('review-v*') if p.name[8:].isdigit()]
     stage=work/f'review-v{max(versions,default=1)+1}'
+    if scan_reactions:
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            collect(base, info, work, Path(tmp), turns)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         changed,pending,summary=proofread(draft,turns,anchors,info,Path(tmp))
     if changed:
@@ -185,6 +189,10 @@ def finish(base, draft, work, reference):
         for lo,hi in json.loads(queue.read_text()):
             pending.update(n for n,t in enumerate(turns,1) if t['start']<hi and t['end']>lo)
     pending.update(targets(issues,turns))
+    if scan_reactions:
+        pending.update(n for n, t in enumerate(turns, 1)
+                       if not t.get("reaction") and any(label in t["text"] for label in REACTIONS))
+    pending = {n for n in pending if not turns[n-1].get("reaction")}
     issues = {**issues, "聞き直し": sorted(pending)}
     intervals=[(turns[n-1]['start'],turns[n-1]['end']) for n in sorted(pending)]
     save(queue,intervals)
@@ -202,6 +210,16 @@ def finish(base, draft, work, reference):
             write_draft(stage,turns)
             draft=stage
     queue.unlink(missing_ok=True)
+    if scan_reactions:
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            reactions = collect(base, info, work, Path(tmp), turns, confirm=True)
+        before = len(turns), len(anchors)
+        merge(turns, reactions, anchors)
+        if (len(turns), len(anchors)) != before:
+            stage.mkdir(exist_ok=True)
+            save(stage/'speakers.json', anchors)
+            write_draft(stage, turns)
+            draft = stage
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         reviewed = final_review(draft, turns, info, Path(tmp))
         return publish(base, reviewed, work, summary, reference, draft)

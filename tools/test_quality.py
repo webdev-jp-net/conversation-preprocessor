@@ -54,6 +54,35 @@ class QualityTest(unittest.TestCase):
             self.assertTrue((output/name).is_file())
         self.assertEqual((output/'transcript.srt').read_bytes(), (self.draft/'transcript.srt').read_bytes())
 
+    def test_reaction_scan_and_release(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from review import finish
+
+        work = self.base.parent/'work'
+        work.mkdir()
+        candidate = dict(start=.2, end=.5, speaker='Kyoko', text='（笑）')
+        overlap = dict(start=2., end=2.5, speaker='別の参加者', text='（うなずき）', anchor=2.25)
+        replies = [{'done': True}, {'done': True}]
+        with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))), \
+                patch('reactions.inspect', side_effect=[[candidate, overlap], [candidate, overlap]]) as inspect:
+            self.assertEqual(finish(self.base, self.draft, work, self.ref, scan_reactions=True), 0)
+        self.assertEqual([call.args[6] for call in inspect.call_args_list], ['candidate', 'confirm'])
+        output = work.parent/'output'
+        data = [json.loads(line) for line in (output/'transcript.jsonl').read_text().splitlines()]
+        self.assertEqual([t['text'] for t in data if t.get('reaction')], ['（笑）', '（うなずき）'])
+        self.assertEqual(check(self.base, output, self.ref), {})
+        self.assertIn('別の参加者　（うなずき）', (output/'transcript.srt').read_text())
+        # A resumed scan reuses confirmed windows and does not duplicate the reactions.
+        from reactions import collect, merge
+        info = json.loads((self.base/'processing.json').read_text())
+        with patch('reactions.inspect') as inspect:
+            confirmed = collect(self.base, info, work, work, data, confirm=True)
+            inspect.assert_not_called()
+        anchors = json.loads((output/'speakers.json').read_text())
+        merge(data, confirmed, anchors)
+        self.assertEqual(len(data), 3)
+
     def test_screen_timing(self):
         self.turns[0]['screens'] = [{'at': .5}, {'at': 1}, {'at': 5.822}]
         md, _ = render(self.turns)

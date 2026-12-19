@@ -8,6 +8,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+from reactions import REACTIONS
 from transcribe import MODELS, cer, missing, norm, stamp
 
 
@@ -61,7 +62,7 @@ def render(turns):
             links = '・'.join(screen_note(item, turn) for item in turn['screens'])
             paragraphs[-1] += f'  \n［画面参照 {links}］'
         line=f'{speaker}　{text}'
-        if groups and turn.get('overlap') and turn['start']<groups[-1][1]:
+        if groups and turn['start']<groups[-1][1]:
             a,b,lines=groups[-1]
             groups[-1]=(a,max(b,turn['end']),lines+[line])
         else:
@@ -125,6 +126,8 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
     # A transcript must account for each original interval, including very short replies.
     by_id: dict = defaultdict(list)
     last = 0.0
+    last_start = 0.0
+    previous_speech: dict | None = None
     speakers = json.loads((draft/'speakers.json').read_text()) if (draft/'speakers.json').exists() else {}
     if draft != base:
         owners: dict = {}
@@ -138,16 +141,25 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 owners[x]=name
     for n,t in enumerate(turns,1):
         a,b = t['start'],t['end']
-        simultaneous = (n>1 and t.get('overlap') is True and turns[n-2]['start'] <= a < turns[n-2]['end']
-                        and bool(t.get('speaker')) and bool(turns[n-2].get('speaker'))
-                        and t['speaker']!=turns[n-2]['speaker'])
-        if not 0<=a<b<=duration or (a<last and not simultaneous) or stamp(a)==stamp(b):
+        reaction = t.get('reaction') is True
+        simultaneous = (previous_speech is not None and t.get('overlap') is True
+                        and previous_speech['start'] <= a < previous_speech['end']
+                        and bool(t.get('speaker')) and bool(previous_speech.get('speaker'))
+                        and t['speaker'] != previous_speech['speaker'])
+        if (not 0 <= a < b <= duration or a < last_start or stamp(a) == stamp(b)
+                or (not reaction and a < last and not simultaneous)):
             issues['時刻逆転・重複・範囲外'].append(n)
-        last=max(last,b)
-        key=t.get('segment',t.get('id'))
-        by_id[key].append(t)
-        if key not in ids:
-            issues['存在しない区間'].append(n)
+        last_start = a
+        if reaction:
+            if t['text'] not in REACTIONS:
+                issues['反応の表記不正'].append(n)
+        else:
+            last = max(last,b)
+            previous_speech = t
+            key = t.get('segment',t.get('id'))
+            by_id[key].append(t)
+            if key not in ids:
+                issues['存在しない区間'].append(n)
         name=t.get('speaker','').strip()
         anchors=speakers.get(name,[])
         if not name or re.search('不明|未特定|^話者|^Speaker',name,re.I) or not any(
@@ -180,7 +192,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         for label in ['default','100ms']:
             data=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
             spans.extend((s['start']+log['offset'],s['end']+log['offset']) for s in data['regions'])
-        for a,b in sorted(set(missing(spans,turns))):
+        for a,b in sorted(set(missing(spans,[t for t in turns if not t.get("reaction")]))):
             if b-a>=.09999:
                 issues['発話検出の未収録'].append(stamp(a))
     if draft!=base and log.get('cer') and not reference:
@@ -205,7 +217,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 issues['出力不一致'].append(name)
     if reference:
         gold=reference.read_text()
-        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns))>0:
+        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns if not t.get('reaction')))>0:
             issues['正解文と相違'].append('検証素材')
     return dict(issues)
 

@@ -275,7 +275,7 @@ def complete(base, draft, dest, work, args):
     if not args.codex:
         return code
     from review import finish
-    return finish(base,dest if dest.is_dir() else draft,work,args.reference)
+    return finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True)
 
 
 if __name__=='__main__':

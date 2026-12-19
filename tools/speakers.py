@@ -244,7 +244,7 @@ def revise_speakers(base, turns, anchors, spans=None, names=None):
         names = labels(read_labels(source,spans))
     matches = associate(spans,names) if names is not None else {}
     for turn in turns:
-        if turn.get('speaker'):
+        if turn.get('speaker') or turn.get('reaction'):
             continue
         a,b = turn['start'],turn['end']
         voices = {v for x,y,v in spans if x<b and a<y}

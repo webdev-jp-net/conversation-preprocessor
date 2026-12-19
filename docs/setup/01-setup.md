@@ -140,4 +140,4 @@ python3 tools/transcribe.py tests/fixtures/sample.mp4 "$sample_dir" --initial-on
   --reference tests/fixtures/ref.txt
 ```
 
-`processing.json` の `status` が `complete` なら一次認識処理が終了している。`cer` は正解がある検証素材に対する文字誤り率。`--initial-only` は原音照合を行わないため、品質検査による保留と終了コード 2 が返る場合がある。実際の録画処理と原音照合・成果物出力は [文字起こし手順](../transcription/RUNBOOK.md) に記載している。
+`processing.json` の `status` が `complete` なら一次認識処理が終了している。`cer` は正解がある検証素材に対する文字誤り率。`--initial-only` は原音照合と非言語の反応収集を省略する診断用の実行方法で、品質検査による保留と終了コード 2 が返る場合がある。実際の録画処理と原音照合・成果物出力は [文字起こし手順](../transcription/RUNBOOK.md) に記載している。
