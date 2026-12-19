@@ -113,7 +113,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         raw = json.loads((ev/'review.json').read_text())
         if raw['id'] != i or i not in ids:
             issues['認識区間欠落'].append(i)
-        conditions = ['raw']
+        conditions = list(log.get('local_passes', ['raw']))
         if i in log['reanalyzed'] or (log.get('pipeline')!='two-pass' and raw['reasons']):
             conditions += ['gain','clean','shift']
             if not (ev/'frame.png').is_file():

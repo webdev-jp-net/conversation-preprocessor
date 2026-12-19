@@ -1,6 +1,8 @@
 """Verify first-pass publication order using the local synthetic fixture."""
 from argparse import Namespace
 import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,6 +30,27 @@ class TwoPassTest(unittest.TestCase):
                 transcribe.refresh_source(base, args)
             self.assertEqual(set(work.iterdir()), {base, work/'listening-sample.jsonl'})
             self.assertEqual(json.loads((base/'processing.json').read_text())['status'], 'complete')
+
+    def test_local_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)/'work'
+            video = Path(td)/'source/recording.mp4'
+            video.parent.mkdir()
+            video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
+            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video), '--local-only']
+            for _ in range(2):
+                subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(list(work.iterdir()), [work/'local-only'])
+            base = work/'local-only'
+            self.assertTrue((base/'draft/transcript.md').is_file())
+            lines = (base/'initial/transcript.jsonl').read_text().splitlines()
+            self.assertTrue(lines)
+            for line in lines:
+                row = json.loads(line)
+                self.assertEqual([c['model'] for c in row['candidates']], [transcribe.DIALOGUE]*2)
+                self.assertEqual([c['condition'] for c in row['candidates']], ['raw','raw2'])
+                self.assertEqual(row['text'], row['candidates'][0]['text'])
+            self.assertEqual(subprocess.run(command+['--codex']).returncode, 2)
 
     def test_default_skips_enhancement(self):
         with tempfile.TemporaryDirectory() as td:
