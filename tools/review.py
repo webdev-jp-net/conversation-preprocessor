@@ -8,7 +8,7 @@ from pathlib import Path
 from drive_media import media
 
 from improve import targets, write_draft
-from quality import check, rows, screen_path, screen_note
+from quality import install_tree, check, rows, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
 from reactions import REACTIONS, collect, merge
 from transcribe import AUDIO_JOIN, save, union
@@ -170,18 +170,23 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
     info=json.loads((base/'processing.json').read_text())
     turns=rows(draft/'transcript.jsonl')
     anchors=json.loads((draft/'speakers.json').read_text())
-    versions=[int(p.name[8:]) for p in work.glob('review-v*') if p.name[8:].isdigit()]
-    stage=work/f'review-v{max(versions,default=1)+1}'
+
+    def checkpoint():
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            stage = Path(tmp)/'draft'
+            stage.mkdir()
+            save(stage/'speakers.json', anchors)
+            write_draft(stage, turns)
+            install_tree(stage, work/'draft', 'draft')
+        return work/'draft'
+
     if scan_reactions:
         with tempfile.TemporaryDirectory(dir=work) as tmp:
             collect(base, info, work, Path(tmp), turns)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         changed,pending,summary=proofread(draft,turns,anchors,info,Path(tmp))
     if changed:
-        stage.mkdir()
-        save(stage/'speakers.json',anchors)
-        write_draft(stage,turns)
-        draft=stage
+        draft=checkpoint()
     issues=check(base,draft,reference)
     # Keep the text review queue across interrupted sessions.
     queue=work/'pending-audio.json'
@@ -205,10 +210,7 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
             if not any(answer.get(k) for k in ('edits','insert','anchors')):
                 continue
             anchors.update(answer.get('anchors',{}))
-            stage.mkdir(exist_ok=True)
-            save(stage/'speakers.json',anchors)
-            write_draft(stage,turns)
-            draft=stage
+            draft=checkpoint()
     queue.unlink(missing_ok=True)
     if scan_reactions:
         with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -216,10 +218,7 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
         before = len(turns), len(anchors)
         merge(turns, reactions, anchors)
         if (len(turns), len(anchors)) != before:
-            stage.mkdir(exist_ok=True)
-            save(stage/'speakers.json', anchors)
-            write_draft(stage, turns)
-            draft = stage
+            draft=checkpoint()
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         reviewed = final_review(draft, turns, info, Path(tmp))
         return publish(base, reviewed, work, summary, reference, draft)
@@ -227,8 +226,6 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
 
 def publish(base, draft, work, summary, reference, fallback):
     dest = work.parent/'output'
-    if work.name.startswith('source-') and work.parent.name == 'work':
-        dest = work.parent.parent/'output'
     args=[sys.executable,str(Path(__file__).with_name('quality.py')),str(base),'--draft',str(draft),'--publish',str(dest)]
     if summary:
         args.extend(["--summary", summary])

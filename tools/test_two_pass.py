@@ -10,6 +10,25 @@ import transcribe
 
 
 class TwoPassTest(unittest.TestCase):
+    def test_changed_source_uses_fixed_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)/'work'
+            base = work/'initial'
+            base.mkdir(parents=True)
+            (work/'draft').mkdir()
+            (work/'reactions.json').touch()
+            (work/'listening-sample.jsonl').touch()
+            args = Namespace(video=Path(td)/'recording.mp4')
+            with patch.object(transcribe, 'process', side_effect=OSError):
+                with self.assertRaises(OSError):
+                    transcribe.refresh_source(base, args)
+            self.assertTrue((work/'draft').exists())
+            self.assertTrue((work/'reactions.json').exists())
+            with patch.object(transcribe, 'process'):
+                transcribe.refresh_source(base, args)
+            self.assertEqual(set(work.iterdir()), {base, work/'listening-sample.jsonl'})
+            self.assertEqual(json.loads((base/'processing.json').read_text())['status'], 'complete')
+
     def test_default_skips_enhancement(self):
         with tempfile.TemporaryDirectory() as td:
             args = Namespace(video=transcribe.ROOT/'tests/fixtures/sample.mp4', audit=False,

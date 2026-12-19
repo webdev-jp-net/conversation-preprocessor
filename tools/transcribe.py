@@ -269,6 +269,32 @@ def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
             save(folder/'review.json',row)
 
 
+def refresh_source(base, args):
+    """Prepare the changed recording before retiring its previous processing data."""
+    work = base.parent
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        stage = Path(tmp)/'initial'
+        stage.mkdir()
+        log = {'status':'running','source':str(args.video.resolve()),'device':'cpu'}
+        args.previous_key = None
+        process(args, stage, log)
+        log['status']='complete'
+        save(stage/'processing.json', log)
+        # Retire only generated state. Leave source, output and listening samples alone.
+        old = Path(tmp)/'old'
+        old.mkdir()
+        try:
+            for name in ('draft','pending-audio.json','reactions.json','enhanced-dialogue','initial'):
+                path = work/name
+                if path.exists():
+                    path.rename(old/name)
+            stage.rename(base)
+        except BaseException:
+            for path in old.iterdir():
+                path.rename(work/path.name)
+            raise
+
+
 def complete(base, draft, dest, work, args):
     from improve import improve
     code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex)
@@ -300,7 +326,8 @@ if __name__=='__main__':
             media(str(video))
         except (RuntimeError, ValueError, OSError, KeyError) as exc:
             p.error(f'Drive 接続前の確認に失敗しました。{exc}')
-    if args.output is None:
+    managed = args.output is None
+    if managed:
         meeting = video.parent.parent if video.parent.name=='source' and video.name in ('recording.mp4','recording.drive.json') else None
         work = meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work'
         base=work/'initial'
@@ -309,29 +336,27 @@ if __name__=='__main__':
             p.error('同名の別録画があります。出力先を指定してください')
         stat=video.stat()
         if prior.get('source_stat') and prior['source_stat']!=[stat.st_size,stat.st_mtime_ns]:
-            work=work/f'source-{stat.st_mtime_ns}-{stat.st_size}'
-            base=work/'initial'
-            prior=json.loads((base/'processing.json').read_text()) if (base/'processing.json').is_file() else {}
-        if prior.get('status')=='complete' and prior.get('pipeline')=='two-pass' and not (base/'draft').exists() and (
+            if args.resume_audio:
+                p.error('録画が変更されているため以前の音声は再利用できません')
+            refresh_source(base, args)
+            if args.initial_only:
+                from quality import gate
+                raise SystemExit(gate(base,base,args.reference))
+            raise SystemExit(complete(base,base,work/'draft',work,args))
+        draft=work/'draft'
+        if prior.get('status')=='complete' and prior.get('pipeline')=='two-pass' and not draft.exists() and (
                 prior.get('phase')=='primary' or args.resume_audio or args.repair_segments):
             args.resume_audio=True
         elif prior.get('status')=='complete':
             if args.repair_segments:
-                p.error('既存の改訂版は上書きできません')
+                p.error('既存の下書きは上書きできません')
             if args.words or args.initial_only or args.track or args.audit:
                 p.error('条件を変更する場合は新しい出力先を指定してください')
-            versions={int(d.name[8:]):d for d in work.glob('review-v*')
-                      if d.name[8:].isdigit() and (d/'transcript.jsonl').is_file()}
-            draft=versions[max(versions)] if versions else base/'draft'
-            if not draft.is_dir():
-                draft=base
-            dest=work/f'review-v{max(versions,default=1)+1}'
-            if draft==base:
-                dest=base/'draft' if base==work/'initial' else dest
-            raise SystemExit(complete(base,draft,dest,work,args))
+            raise SystemExit(complete(base,draft if draft.exists() else base,draft,work,args))
         args.output=base
     out=args.output.resolve()
-    if (out/'draft').exists():
+    dest=out.parent/'draft' if managed else out/'draft'
+    if dest.exists():
         p.error('既存の下書きは上書きしません。別の出力先を指定してください')
     out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()) and not (out/'processing.json').exists():
@@ -365,4 +390,4 @@ if __name__=='__main__':
     from quality import gate
     if args.initial_only:
         raise SystemExit(gate(out,out,args.reference))
-    raise SystemExit(complete(out,out,out/'draft',out.parent,args))
+    raise SystemExit(complete(out,out,dest,out.parent,args))

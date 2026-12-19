@@ -1,9 +1,9 @@
-"""Repair a draft in a new directory."""
+"""Prepare or replace the working draft."""
 import argparse
 import json
 import tempfile
 from pathlib import Path
-from quality import check, gate, render, rows
+from quality import install_tree, check, gate, render, rows
 from relisten import recognize
 from speakers import revise_speakers, speaker_draft
 from transcribe import MODELS, save, union
@@ -66,7 +66,8 @@ def restore_gaps(base, original, turns):
 
 
 def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', reuse=False,audit=False,prepare_only=False):
-    if dest.exists():
+    replace = reuse and dest == draft == base.parent/'draft' and base.name == 'initial'
+    if dest.exists() and not replace:
         raise FileExistsError(dest)
     original=rows(base/'transcript.jsonl')
     if draft==base:
@@ -114,7 +115,10 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
                 for name in ['transcript.md','transcript.srt']):
             print(draft)
             return 0 if prepare_only else gate(base,draft,reference)
-        stage.rename(dest)
+        if replace:
+            install_tree(stage, dest, 'draft')
+        else:
+            stage.rename(dest)
         print(dest)
     return 0 if prepare_only else gate(base,dest,reference)
 

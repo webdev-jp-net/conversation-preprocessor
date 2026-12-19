@@ -49,10 +49,10 @@
 
 ## 改訂前後の比較
 
-改訂前後の比較は必要な場合に別途行う。照合用 JSONL は発言内の時刻 at（秒）、speaker、text を持つ。各版で同じ時刻と話者の発言を一度だけ照合し、句読点・空白を除いた本文の一致を数える。欠落は不一致とする。修正に用いた見本での一致は回帰確認であり、全編の精度には換算しない。
+改訂前後の比較は必要な場合に別途行う。照合用 JSONL は発言内の時刻 at（秒）、speaker、text を持つ。成果物と下書きで同じ時刻と話者の発言を一度だけ照合し、句読点・空白を除いた本文の一致を数える。欠落は不一致とする。修正に用いた見本での一致は回帰確認であり、全編の精度には換算しない。
 
 ```sh
 work=recordings/example_meeting/2026-01-01_0900/work
-python3 tools/compare_sample.py "$work/listening-sample.jsonl" "$work/review-v5" "$work/review-v6"
-python3 tools/compare_sample.py "$work/additional-sample.jsonl" "$work/review-v5" "$work/review-v6"
+python3 tools/compare_sample.py "$work/listening-sample.jsonl" "$work/../output" "$work/draft"
+python3 tools/compare_sample.py "$work/additional-sample.jsonl" "$work/../output" "$work/draft"
 ```

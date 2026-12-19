@@ -252,6 +252,10 @@ def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False
 
 
 def install_release(stage: Path, dest: Path) -> None:
+    install_tree(stage, dest, 'output')
+
+
+def install_tree(stage: Path, dest: Path, kind: str) -> None:
     if dest.is_symlink():
         raise ValueError('出力先がシンボリックリンクです')
     if not dest.exists():
@@ -259,20 +263,20 @@ def install_release(stage: Path, dest: Path) -> None:
         return
 
     # Only replace a managed output tree. Never remove unrelated user files.
-    if dest.name != 'output' or not dest.is_dir():
-        raise ValueError('既存の出力先は output ディレクトリに限ります')
+    if kind not in ('output', 'draft') or dest.name != kind or not dest.is_dir():
+        raise ValueError(f'既存の出力先は {kind} ディレクトリに限ります')
     files = {'transcript.jsonl', 'transcript.md', 'transcript.srt', 'speakers.json', 'summary.txt'}
+    if kind == 'draft':
+        files.remove('summary.txt')
     for entry in dest.rglob('*'):
         relative = entry.relative_to(dest)
         if entry.is_symlink():
             raise ValueError(f'出力先にリンクがあります {relative}')
         parts = relative.parts
-        if re.fullmatch(r'v[0-9]+', parts[0]):
-            parts = parts[1:]
-        if entry.is_dir() and parts in ((), ('screens',)):
+        if kind == 'output' and entry.is_dir() and parts == ('screens',):
             continue
         if entry.is_file() and (len(parts) == 1 and parts[0] in files
-                                or len(parts) == 2 and parts[0] == 'screens'
+                                or kind == 'output' and len(parts) == 2 and parts[0] == 'screens'
                                 and re.fullmatch(r'[0-9]+[.]png', parts[1])):
             continue
         raise ValueError(f'出力先に管理対象外のファイルがあります {relative}')
@@ -300,7 +304,7 @@ def main():
     p.add_argument('--render',action='store_true')
     p.add_argument('--publish',type=Path)
     p.add_argument('--summary', help='台帳に掲載する会話の要約')
-    p.add_argument('--improve',type=Path,help='保留箇所を別の版で再認識し、訂正して再検査する')
+    p.add_argument('--improve',type=Path,help='保留箇所を指定先で再認識し、訂正して再検査する')
     p.add_argument('--device',default='cpu')
     args=p.parse_args()
     base=args.base.resolve()

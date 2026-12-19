@@ -38,17 +38,16 @@ class QualityTest(unittest.TestCase):
         work = self.base.parent/'work'
         work.mkdir()
         output = work.parent/'output'
-        legacy = output/'v2'
-        legacy.mkdir(parents=True)
-        (legacy/'transcript.md').write_text('前回')
+        output.mkdir()
+        (output/'transcript.md').write_text('前回')
         (output/'summary.txt').write_text('古い要約')
         args = (self.base, self.draft, work, '新しい要約', self.ref, self.draft)
         (self.draft/'transcript.md').write_text('不一致')
         self.assertEqual(publish(*args), 2)
-        self.assertEqual((legacy/'transcript.md').read_text(), '前回')
+        self.assertEqual((output/'transcript.md').read_text(), '前回')
         self.write()
         self.assertEqual(publish(*args), 0)
-        self.assertFalse(legacy.exists())
+        self.assertEqual((output/'transcript.md').read_bytes(), (self.draft/'transcript.md').read_bytes())
         self.assertEqual((output/'summary.txt').read_text().strip(), '新しい要約')
         self.assertEqual(check(self.base, output, self.ref), {})
         self.assertEqual(publish(*args), 0)
@@ -69,6 +68,30 @@ class QualityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             install_release(self.draft, output)
         self.assertEqual((output/'notes.txt').read_text(), 'メモ')
+
+    def test_single_draft_survives_failed_update(self):
+        from improve import improve
+        from unittest.mock import patch
+
+        work = self.base.parent/'work'
+        work.mkdir()
+        base = self.base.rename(work/'initial')
+        draft = self.draft.rename(work/'draft')
+
+        def resume():
+            return improve(base, draft, draft, reuse=True, prepare_only=True)
+
+        for _ in range(2):
+            (draft/'transcript.md').write_text('更新前')
+            self.assertEqual(resume(), 0)
+            self.assertEqual((draft/'transcript.md').read_text(), render(self.turns)[0])
+            self.assertEqual(set(work.iterdir()), {base, draft})
+        (draft/'transcript.md').write_text('保持')
+        with patch('quality.ctypes.CDLL', side_effect=OSError('交換失敗')):
+            with self.assertRaises(OSError):
+                resume()
+        self.assertEqual((draft/'transcript.md').read_text(), '保持')
+        self.assertEqual(set(work.iterdir()), {base, draft})
 
     def test_screen_release(self):
         from io import StringIO

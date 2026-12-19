@@ -11,11 +11,6 @@ ROOT = CATALOG.parent
 
 def current_recording(folder: Path) -> Path | None:
     output = folder / "output"
-    # Until a legacy recording is republished, its root may contain an older transcript.
-    versions = [file.parent for file in output.glob("v[0-9]*/transcript.md")
-                if re.fullmatch(r"v[0-9]+", file.parent.name) and file.is_file()]
-    if versions:
-        return max(versions, key=lambda path: int(path.name[1:]))
     return output if (output / "transcript.md").is_file() else None
 
 
