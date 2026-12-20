@@ -188,7 +188,7 @@ def separate(base, original, spans, names):
         for left,right,voice,text in split_text(base,row,regions):
             name,times = matches.get(voice,('',[]))
             anchors[name].extend(t for t in times if left <= t < right)
-            turns.append(dict(segment=row['id'],start=left,end=right,speaker=name,
+            turns.append(dict(segment=row['id'],start=left,end=right,speaker=name,voice=voice,
                               text=text,flags=list(row['flags'])))
     for turn in turns:
         if not anchors.get(turn['speaker']):
@@ -266,3 +266,57 @@ def revise_speakers(base, turns, anchors, spans=None, names=None):
             turn['speaker'] = name
             if '話者照合待ち' not in turn['flags']:
                 turn['flags'].append('話者照合待ち')
+
+
+def review_speakers(turns, anchors, folder, *, local_only):
+    """Let the running agent revise names without editing text, timings or OCR evidence."""
+    import sys
+
+    path = folder / 'speaker-turns.jsonl'
+    voices = {t['voice'] for t in turns if t.get('voice')}
+    hints = [t.get('speaker_hint', '') for t in turns]
+    while True:
+        with path.open('w', encoding='utf-8') as stream:
+            for n, (turn, hint) in enumerate(zip(turns, hints), 1):
+                item = dict(line=n, voice=turn.get('voice', ''), speaker=turn.get('speaker', ''),
+                            candidate=hint, text=turn['text'])
+                print(json.dumps(item, ensure_ascii=False), file=stream)
+        print('SPEAKER_REVIEW ' + str(path), flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise RuntimeError('話者判定の応答が中断されました')
+        reply = json.loads(line)
+        if reply == {'done': True}:
+            break
+        if not isinstance(reply, dict) or not reply or reply.keys() - {'voices', 'lines'}:
+            raise ValueError('話者判定では voices または lines を指定してください')
+        for key, changes in reply.items():
+            if not isinstance(changes, dict) or any(
+                    not isinstance(name, str) or name != name.strip() or '\n' in name
+                    for name in changes.values()):
+                raise ValueError('話者名が不正です')
+        mapping = reply.get('voices', {})
+        overrides = reply.get('lines', {})
+        if mapping.keys() - voices or overrides.keys() - {str(i) for i in range(1, len(turns)+1)}:
+            raise ValueError('存在しない話者IDまたは行番号です')
+        revised = [overrides.get(str(i), mapping.get(t.get('voice'), hint))
+                   for i, (t, hint) in enumerate(zip(turns, hints), 1)]
+        hints = revised
+
+    for turn, hint in zip(turns, hints):
+        if hint:
+            turn['speaker_hint'] = hint
+        else:
+            turn.pop('speaker_hint', None)
+        if local_only and (hint or not turn.get('speaker')):
+            turn['speaker'] = hint or turn.get('voice', '')
+            if hint:
+                anchors.setdefault(hint, [])
+    if local_only:
+        # Preserve only real OCR observations still inside a turn of that speaker.
+        for name in list(anchors):
+            intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
+            if intervals:
+                anchors[name] = [at for at in anchors[name] if any(a <= at <= b for a, b in intervals)]
+            else:
+                del anchors[name]

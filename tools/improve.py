@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from quality import install_tree, check, gate, render, rows
 from relisten import recognize
-from speakers import revise_speakers, speaker_draft
+from speakers import recording_tracks, review_speakers, revise_speakers, speaker_draft
 from transcribe import MODELS, save, union
 
 PENDING = '原音照合待ち'
@@ -65,7 +65,7 @@ def restore_gaps(base, original, turns):
     turns.sort(key=lambda t:t['start'])
 
 
-def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', reuse=False,audit=False,prepare_only=False):
+def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', reuse=False,audit=False,prepare_only=False, speaker_review=False, local_only=False):
     replace = reuse and dest == draft == base.parent/'draft' and base.name == 'initial'
     if dest.exists() and not replace:
         raise FileExistsError(dest)
@@ -78,12 +78,25 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
         anchors=json.loads(speakers.read_text()) if speakers.exists() else {}
     restore_missing(original,turns)
     if draft!=base:
+        if speaker_review and local_only:
+            for turn in turns:
+                if turn.get('speaker_hint') or turn.get('speaker') == turn.get('voice'):
+                    turn['speaker'] = ''
+            anchors = {name: times for name, times in anchors.items() if times}
         restore_gaps(base,original,turns)
         revise_speakers(base,turns,anchors)
     dest.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
         stage=Path(td)/'draft'
         stage.mkdir()
+        if speaker_review:
+            missing = [t for t in turns if 'voice' not in t and not t.get('reaction')]
+            if missing:
+                spans = recording_tracks(base)
+                for turn in missing:
+                    voices = {v for a, b, v in spans if a < turn['end'] and turn['start'] < b}
+                    turn['voice'] = next(iter(voices)) if len(voices) == 1 else ''
+            review_speakers(turns, anchors, Path(td), local_only=local_only)
         save(stage/'speakers.json',anchors)
         write_draft(stage,turns)
         ids=[] if prepare_only else targets(check(base,stage,reference),turns)

@@ -301,14 +301,16 @@ def complete(base, draft, dest, work, args):
     from improve import improve
     if args.local_only:
         from quality import gate, publish
-        improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True)
+        improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
+                speaker_review=args.speaker_review, local_only=True)
         code = gate(base, dest, args.reference, local_only=True)
         if not code:
             output = work.parent.parent/'output' if args.managed else base/'output'
             publish(base, dest, output, '簡易版')
             print(output)
         return code
-    code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex)
+    code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex,
+                 speaker_review=args.speaker_review)
     if not args.codex:
         return code
     from review import finish
@@ -326,10 +328,13 @@ if __name__=='__main__':
     p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
     p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に簡易版を出力')
+    p.add_argument('--speaker-review', action='store_true', help='エージェントと対話して話者名を判定')
     p.add_argument('--audit',action='store_true')
     p.add_argument('--initial-only',action='store_true',help='診断用。初回認識のみ実行')
     p.add_argument('--device',default='cpu',help='追加の日本語認識モデル用デバイス')
     args=p.parse_args()
+    if args.speaker_review and not (args.codex or args.local_only):
+        p.error('--speaker-review は --codex または --local-only と併用してください')
     if args.local_only:
         if args.codex or args.initial_only or args.repair_segments or args.audit:
             p.error('--local-only は --codex、--initial-only、--repair-segments、--audit と併用できません')

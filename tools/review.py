@@ -43,6 +43,7 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
             raise RuntimeError('映像フレームなし')
         packet=dict(start=a,end=b,audio=str(sound),image=str(frame),slow=False,enhanced=enhanced,
                     turns={i:[t['start'],t['end'],t['speaker'],t['text'],t['flags']] for i,t in selected.items()},
+                    speaker_hints={i:t['speaker_hint'] for i,t in selected.items() if t.get('speaker_hint')},
                     candidates={i:list(dict.fromkeys(v['text'] for v in t.get('alternatives',[]) if v['text']))
                                 for i,t in selected.items() if i in pending})
         if dialogue:
@@ -194,6 +195,8 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
         for lo,hi in json.loads(queue.read_text()):
             pending.update(n for n,t in enumerate(turns,1) if t['start']<hi and t['end']>lo)
     pending.update(targets(issues,turns))
+    pending.update(i for i,t in enumerate(turns,1)
+                   if t.get('speaker_hint') and t['speaker_hint'] != t.get('speaker'))
     if scan_reactions:
         pending.update(n for n, t in enumerate(turns, 1)
                        if not t.get("reaction") and any(label in t["text"] for label in REACTIONS))

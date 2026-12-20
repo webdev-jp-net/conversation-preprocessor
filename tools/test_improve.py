@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from improve import improve, PENDING, restore_missing
-from speakers import labels, separate
+from speakers import labels, separate, review_speakers
 from quality import rows
 from transcribe import ROOT, MODELS, save
 
@@ -29,6 +29,36 @@ class ImproveTest(unittest.TestCase):
         turns, anchors = separate(ROOT, rows_in, spans, names)
         self.assertEqual([turn["speaker"] for turn in turns], ["山田花子", "山田花子"])
         self.assertIn("山田花子", anchors)
+
+    def test_speaker_rounds(self):
+        turns = [dict(start=i, end=i+1, text=text, speaker='', voice=voice)
+                 for i,(voice,text) in enumerate([('speaker_0','ジョンさんはどう思いますか'),
+                                                ('speaker_1','賛成です'), ('speaker_0','はい')])]
+        anchors: dict[str, list[float]] = {}
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'speaker-turns.jsonl'
+            def replies():
+                yield '{"voices":{"speaker_1":"ジョン"}}'
+                self.assertEqual(rows(path)[1]['candidate'], 'ジョン')
+                yield '{"voices":{"speaker_0":"山田"},"lines":{"3":"ジョン"}}'
+                self.assertEqual([r['candidate'] for r in rows(path)], ['山田','ジョン','ジョン'])
+                yield '{"done":true}'
+            with patch('sys.stdin') as stdin:
+                stdin.readline.side_effect = replies()
+                review_speakers(turns, anchors, Path(td), local_only=True)
+            self.assertEqual([t['speaker'] for t in turns], ['山田','ジョン','ジョン'])
+            self.assertEqual(anchors, {'山田':[], 'ジョン':[]})
+            self.assertEqual(turns[2]['voice'], 'speaker_0')
+
+    def test_detailed_inference_is_only_a_candidate(self):
+        turns = [dict(voice='speaker_0', text='はい', speaker='')]
+        anchors: dict[str, list[float]] = {}
+        replies = '{"voices":{"speaker_0":"山田"}}\n{"done":true}\n'
+        with tempfile.TemporaryDirectory() as td, patch('sys.stdin', io.StringIO(replies)):
+            review_speakers(turns, anchors, Path(td), local_only=False)
+        self.assertEqual(turns[0]['speaker_hint'], '山田')
+        self.assertEqual(turns[0]['speaker'], '')
+        self.assertEqual(anchors, {})
 
     def test_verified_name_updates_anchors_and_turns(self):
         anchors = {"佐藤春机": [32.0]}

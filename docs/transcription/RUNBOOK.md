@@ -1,5 +1,7 @@
 # 録画の文字起こし
 
+実行前に [話者判定の周回](SPEAKERS.md) を読む。一次認識後の `SPEAKER_REVIEW` にエージェント自身が応答する。
+
 Drive の録画は、所在の確認を始める前に必ず [プロジェクトの Drive 接続手順](../setup/google-drive.md) を読む。
 
 詳細版は Codex＋GPT-6.3 Astra が原音と映像を直接照合し、出力後の確認まで行う。元の録画は変更・削除しない。再処理が正常に完了したら既存の成果物を置き換える。
@@ -17,11 +19,11 @@ base="$meeting/work/initial"
 draft="$meeting/work/draft"
 ```
 
-ローカルの録画は `python3 tools/transcribe.py "$meeting/source/recording.mp4" --codex` で開始する。
+ローカルの録画は `python3 tools/transcribe.py "$meeting/source/recording.mp4" --codex --speaker-review` で開始する。
 
 Drive の場合は対象の動画のメタデータからファイル ID、バイト数、MD5 を取得する。`$meeting/source/recording.drive.json` に `{"id":"ファイルID","size":123456,"md5":"MD5の値"}` の形式で実値を保存する。size は整数。既存のファイルは同じ内容なら再利用し、異なる録画なら開始日時と保存先を再確認する。
 
-`python3 tools/transcribe.py "$meeting/source/recording.drive.json" --codex` で開始する。キーチェーンの OAuth クライアントを使う場合、初回の許可で Drive 読み取り用の更新トークンを同じ Mac のキーチェーンに保存する。以後は起動時に自動更新する。初回または許可の失効で Google 認証が必要なときは同じプロセスを維持し、表示されたローカル認証ページを開いて利用者にアカウント選択を案内する。認証後はそのプロセスで部分読み取りと照合を続行する。
+`python3 tools/transcribe.py "$meeting/source/recording.drive.json" --codex --speaker-review` で開始する。キーチェーンの OAuth クライアントを使う場合、初回の許可で Drive 読み取り用の更新トークンを同じ Mac のキーチェーンに保存する。以後は起動時に自動更新する。初回または許可の失効で Google 認証が必要なときは同じプロセスを維持し、表示されたローカル認証ページを開いて利用者にアカウント選択を案内する。認証後はそのプロセスで部分読み取りと照合を続行する。
 
 ## 話者名を決めるとき
 
@@ -42,7 +44,7 @@ CODEX_TEXT の通読中に speakers.json の各氏名を代表時刻の画面で
 
 通常は一次認識を全区間保存し、[非言語の反応](#非言語の反応を記録する)の候補収集、全文通読と明らかな誤字の訂正を行う。通常モードでは残った疑問をすべて GPT-6.3 Astra が原音で確認する。原音で判断できたらその場で訂正する。判断できない箇所は RE-USE で音声強調してから haas-ja-v1.0-dialogue で再認識する。強調音声と候補は work/enhanced-dialogue に保存し、同じ条件なら再利用する。`--repair-segments` は原音確認後の追加処理に限って使用する。空白や重複候補で自動発動させない。強調前に重複区間と間隔が1.2秒以内の区間をまとめる。原音確認後に残った聞き取り不明と話者未確認は両方とも一括対象とし、同じ発言が両方に該当しても一度だけ処理する。`python3 tools/relisten.py "$base" --draft "$draft" --unresolved --plan` で統合区間を確認し、`--plan` を `--enhance-dialogue` に替えて強調音声と対話版の候補を取得する。下書きは常に `work/draft/` に1件だけ保存し、更新ごとに一式を置き換える。一次認識は `work/initial/` に保持する。統合区間の候補は turns の各発言と照合し、話者ごとの発言を保つ。
 
-`--initial-only` で一次認識まで実行したときは、同じ録画に `--resume-audio --codex` を指定すると、抽出済み音声を再利用して修正と照合に進む。
+`--initial-only` で一次認識まで実行したときは、同じ録画に `--resume-audio --codex --speaker-review` を指定すると、抽出済み音声を再利用して修正と照合に進む。
 
 ## Codex が原音と画面を照合する
 
@@ -81,7 +83,7 @@ CODEX_FINAL の発言データを通して読み、前後を読んでも共有�
 
 ## 非言語の反応を記録する
 
-`--codex` の一次認識直後に、発話検出の空白も含む録画全体を20秒ずつ確認する。CODEX_REACTIONS の phase=candidate で、元の audio を聞き（audio_start は音声の開始秒）、frames の時刻順の画像を見て、次の5種類の反応の候補を拾う。phase=confirm で候補がある区間の原音・映像と前後の会話を再確認して確定する。画像は毎秒4枚。うなずきは連続画像で頭の動きを確認し、静止した姿勢だけでは判定しない。
+`--codex` の話者判定後に、発話検出の空白も含む録画全体を20秒ずつ確認する。CODEX_REACTIONS の phase=candidate で、元の audio を聞き（audio_start は音声の開始秒）、frames の時刻順の画像を見て、次の5種類の反応の候補を拾う。phase=confirm で候補がある区間の原音・映像と前後の会話を再確認して確定する。画像は毎秒4枚。うなずきは連続画像で頭の動きを確認し、静止した姿勢だけでは判定しない。
 
 | 表記 | 基準 |
 | --- | --- |

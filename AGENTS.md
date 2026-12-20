@@ -7,6 +7,7 @@ Google Drive にアクセスする場合は、フォルダの確認を含め、�
 - 書き起こし済みの一覧、発言確認、会議をまたぐ比較、記事や分析への利用は [既存資料の参照](docs/catalog/USE.md)。
 - シリーズの登録、台帳の更新、所在の確認は [台帳の運用](docs/catalog/RUNBOOK.md)。
 - 新規文字起こし・聞き直し・訂正は実行環境と依頼に応じて次の手順を選ぶ。詳細版や原音照合を明示された場合に実行環境が対応していなければ、その旨を伝えて既存の成果物を維持する。
+  - 両方式で [話者判定の周回](docs/transcription/SPEAKERS.md) を読み、`--speaker-review` を付けてエージェント自身が話者判定を担当する。
   - 「簡易版」「Astraなし」「内蔵モデルのみ」の指定時、または Codex＋GPT-6.3 Astra で原音・映像を直接確認できない場合は、[簡易版の手順](docs/transcription/LOCAL.md) を使う。機械検査と出力で完了する。
   - 原音・映像を直接確認できる Codex＋GPT-6.3 Astra では、[詳細版の実行手順](docs/transcription/RUNBOOK.md) と [品質基準](docs/transcription/QUALITY.md) に従い、反応候補の収集、通読、照合、訂正、反応の確定、画面参照の紐付け、再検査、出力後の参照確認まで進める。
 

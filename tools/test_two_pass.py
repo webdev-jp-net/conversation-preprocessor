@@ -61,6 +61,32 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(subprocess.run(promote).returncode, 2)
             self.assertEqual((output/'edition.txt').read_text().strip(), '簡易版')
 
+    def test_speaker_review_reuses_recognition(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video = root/'source/recording.mp4'
+            video.parent.mkdir()
+            video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
+            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video),
+                       '--local-only', '--speaker-review']
+            output = root/'output'
+            def run_review(*answers):
+                data = ''.join(json.dumps(answer)+'\n' for answer in answers)
+                return subprocess.run(command, input=data, capture_output=True, text=True)
+            first = run_review(dict(done=True))
+            self.assertEqual(first.returncode, 0, first.stderr)
+            transcript = output/'transcript.md'
+            self.assertIn('speaker_0', transcript.read_text())
+            second = run_review(dict(voices={'speaker_0':'田中'}), dict(done=True))
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)
+            self.assertNotIn('Loaded Haas', second.stderr)
+            self.assertIn('田中', transcript.read_text())
+            self.assertEqual(json.loads((output/'speakers.json').read_text()), {'田中':[]})
+            interrupted = run_review(dict(voices={'speaker_0':'佐藤'}))
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertIn('田中', transcript.read_text())
+
     def test_interrupted_review_cannot_publish_from_cli(self):
         with tempfile.TemporaryDirectory() as td:
             meeting = Path(td)
