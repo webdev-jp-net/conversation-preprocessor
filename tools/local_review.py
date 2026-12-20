@@ -1,6 +1,6 @@
 """Text-only review of a copy of the speaker draft."""
 import json
-import shutil
+from review_pages import pages
 
 from quality import UNKNOWN_SOUND, rows, write_draft
 from transcribe import norm
@@ -14,19 +14,6 @@ def can_join(left, right):
                     for t in (left, right)))
 
 
-def pages(items, limit=3200):
-    start = size = 0
-    for i, item in enumerate(items):
-        length = len(item) + 1
-        if i > start and size + length > limit:
-            yield start, i
-            start = i
-            size = 0
-        size += length
-    if start < len(items):
-        yield start, len(items)
-
-
 def show(phase, items, start, end):
     print(phase, f'{start+1}-{end}/{len(items)}')
     if start:
@@ -37,100 +24,149 @@ def show(phase, items, start, end):
     print(phase, '応答待ち', flush=True)
 
 
-def ask(phase, fields):
+def update(turns, reply, end, phase):
+    """Validate the complete reply before changing any already displayed line."""
+    required = {'LOCAL_BOUNDARIES': {'join','break'}, 'LOCAL_TEXT': {'corrections'},
+                'LOCAL_SUMMARY': {'summary'}}[phase]
+    if not isinstance(reply,dict) or not required <= reply.keys() <= required | {
+            'lines','join','break','corrections'}:
+        raise ValueError('応答の項目を確認してください')
+    if phase == 'LOCAL_SUMMARY' and (not isinstance(reply['summary'],str) or not reply['summary'].strip()):
+        raise ValueError('ここまでの要約が必要です')
+    proposed: dict[int,dict] = {}
+    for field in ('lines','corrections'):
+        changes = reply.get(field,{})
+        if not isinstance(changes,dict):
+            raise ValueError('行番号ごとに指定してください')
+        for key,value in changes.items():
+            if not key.isdecimal() or not 1 <= int(key) <= end or str(int(key)) != key:
+                raise ValueError('表示済みの元の行番号を指定してください')
+            i = int(key)-1
+            t = proposed.setdefault(i,turns[i].copy())
+            if (not norm(t['text']) or t.get('reaction') or t['text'] == UNKNOWN_SOUND
+                    or not isinstance(value,str) or len(value.splitlines()) != 1
+                    or not norm(value) or UNKNOWN_SOUND in value):
+                raise ValueError('本文のある行に話者名または訂正文を指定してください')
+            if field == 'lines':
+                t['speaker'] = t['speaker_hint'] = value.strip()
+            else:
+                t['text'] = value.strip()
+
+    def eligible(i):
+        return can_join(proposed.get(i-1,turns[i-1]),proposed.get(i,turns[i]))
+
+    join, split = reply.get('join',[]), reply.get('break',[])
+    if (not all(isinstance(ids,list) and all(type(n) is int and 2 <= n <= end for n in ids)
+                for ids in (join,split)) or set(join).intersection(split)
+            or any(not eligible(n-1) for n in join)):
+        raise ValueError('連結対象と話者を確認してください')
+    for i,t in proposed.items():
+        turns[i] = t
+    # Speaker changes can invalidate either side of an earlier join.
+    for i in range(1,len(turns)):
+        if turns[i].get('join_previous') and not eligible(i):
+            turns[i].pop('join_previous')
+    for n in join:
+        turns[n-1]['join_previous'] = True
+    for n in split:
+        turns[n-1].pop('join_previous',None)
+
+
+def ask(phase, turns, end):
     while True:
         try:
-            answer = json.loads(input())
-            if isinstance(answer, dict) and answer.keys() == fields:
-                return answer
-        except json.JSONDecodeError:
-            pass
-        print(phase, '応答を再送してください', sorted(fields), flush=True)
+            reply = json.loads(input())
+            if isinstance(reply,dict) and reply.keys() == {'lookup'}:
+                ids = reply['lookup']
+                if not isinstance(ids,list) or not ids or not all(type(i) is int and 1 <= i <= end for i in ids):
+                    raise ValueError('表示済みの行番号を指定してください')
+                for i in ids:
+                    t = turns[i-1]
+                    print('LOOKUP',json.dumps([i,t['speaker'],t['text']],ensure_ascii=False),flush=True)
+                continue
+            update(turns,reply,end,phase)
+            return reply
+        except ValueError as exc:
+            print(phase,'再送してください',str(exc),flush=True)
+
+
+def blocks(turns):
+    groups: list[list[int]] = []
+    for n,t in enumerate(turns,1):
+        if not t.get('join_previous'):
+            groups.append([])
+        groups[-1].append(n)
+    return groups
 
 
 def review(draft, stage, supplement=None):
     turns = rows(draft/'transcript.jsonl')
-    lines = {str(i): t for i, t in enumerate(turns, 1)}
-    eligible = set()
-    for i, (left, right) in enumerate(zip(turns, turns[1:]), 2):
+    anchors = json.loads((draft/'speakers.json').read_text())
+    for left,right in zip(turns,turns[1:]):
         right.pop('join_previous', None)
-        if can_join(left, right):
-            eligible.add(i)
-            if (right['start'] - left['end'] <= 0.5
-                    and not left['text'].rstrip().endswith(tuple('。！？!?…」』'))):
-                right['join_previous'] = True
+        if (can_join(left,right) and right['start'] - left['end'] <= 0.5
+                and not left['text'].rstrip().endswith(tuple('。！？!?…」』'))):
+            right['join_previous'] = True
 
-    def boundary(i, t):
-        mark = '+' if t.get('join_previous') else '-' if i in eligible else ' '
+    def boundary(i,t):
+        eligible = i > 1 and can_join(turns[i-2],t)
+        mark = '+' if t.get('join_previous') else '-' if eligible else ' '
         return f"{i}{mark} {t['speaker']} {json.dumps(t['text'], ensure_ascii=False)}"
 
-    items = [boundary(i, t) for i, t in enumerate(turns, 1)]
-    for start, end in pages(items):
-        show('LOCAL_BOUNDARIES', items, start, end)
-        while True:
-            reply = ask('LOCAL_BOUNDARIES', {'join', 'break'})
-            if (all(isinstance(ids, list) and all(type(i) is int and start < i <= end
-                    and i in eligible for i in ids) for ids in reply.values())
-                    and not set(reply['join']).intersection(reply['break'])):
-                break
-            print('今回の範囲の連結可能な行番号を指定してください', flush=True)
-        for i in reply['join']:
-            turns[i-1]['join_previous'] = True
-        for i in reply['break']:
-            turns[i-1].pop('join_previous', None)
+    items = [boundary(i,t) for i,t in enumerate(turns,1)]
+    for start,end in pages(items):
+        show('LOCAL_BOUNDARIES',items,start,end)
+        ask('LOCAL_BOUNDARIES',turns,end)
+        if end < len(items):
+            for i in (end-1,end):
+                items[i] = boundary(i+1,turns[i])
 
-    blocks: list[list[str]] = []
-    for key, t in lines.items():
-        if not t.get('join_previous'):
-            blocks.append([])
-        blocks[-1].append(key)
-
-    hints = compare(supplement, turns, stage)
-
-    def block_text(keys):
-        return ''.join(lines[k]['text'] for k in keys)
-
-    def display(i):
-        keys = blocks[i]
-        first = lines[keys[0]]
-        prior = lines[blocks[i-1][-1]] if i else None
-        check = bool(prior and prior['speaker'] != first['speaker']
-                     and norm(prior['text']) and norm(first['text'])
-                     and not prior['text'].rstrip().endswith(tuple('。！？!?')))
-        notes = {k:hints[k] for k in keys if k in hints}
-        return json.dumps(dict(**(dict(candidates=notes) if notes else {}), speaker=first['speaker'], check_boundary=check,
-            text=block_text(keys), parts={k:lines[k]['text'] for k in keys}), ensure_ascii=False)
-
-    items = [display(i) for i in range(len(blocks))]
-    for start, end in pages(items):
-        show('LOCAL_TEXT', items, start, end)
-        # Include both sides of a word split at a page boundary.
-        allowed = {k for keys in blocks[max(0,start-1):end] for k in keys}
-        while True:
-            edits = ask('LOCAL_TEXT', {'corrections'})['corrections']
-            if isinstance(edits, dict) and all(
-                    k in allowed and norm(lines[k]['text']) and isinstance(v, str) and norm(v)
-                    and len(v.splitlines()) == 1 and UNKNOWN_SOUND not in v for k, v in edits.items()):
-                break
-            print('今回の範囲と直前の発言の本文だけを指定してください', flush=True)
-        for k, text in edits.items():
-            lines[k]['text'] = text.strip()
-        for i in range(max(0,start-1), min(len(blocks),end+1)):
-            items[i] = display(i)
-
-    shutil.copyfile(draft/'speakers.json', stage/'speakers.json')
-    write_draft(stage, turns)
-    items = [json.dumps([lines[keys[0]]['speaker'], block_text(keys)], ensure_ascii=False)
-             for keys in blocks if norm(block_text(keys))]
+    hints = compare(supplement,turns,stage)
     summary = ''
-    for start, end in pages(items):
-        if summary:
-            print('ここまでの要約', json.dumps(summary, ensure_ascii=False))
-        show('LOCAL_SUMMARY', items, start, end)
-        while True:
-            reply = ask('LOCAL_SUMMARY', {'summary'})['summary']
-            if isinstance(reply, str) and reply.strip():
-                summary = reply.strip()
-                break
-            print('ここまでの会話内容の要約を送ってください', flush=True)
+    for phase in ('LOCAL_TEXT','LOCAL_SUMMARY'):
+        groups = blocks(turns)
+        def display(keys):
+            first = turns[keys[0]-1]
+            prior = turns[keys[0]-2] if keys[0] > 1 else None
+            parts = {str(n):turns[n-1]['text'] for n in keys}
+            text = ''.join(parts.values())
+            span = str(keys[0]) if len(keys)==1 else f'{keys[0]}-{keys[-1]}'
+            item = dict(line=span,speaker=first['speaker'],text=text)
+            if phase == 'LOCAL_TEXT':
+                if len(keys)>1:
+                    item['parts'] = parts
+                if (prior and prior['speaker'] != first['speaker'] and norm(prior['text'])
+                        and norm(text) and not prior['text'].rstrip().endswith(tuple('。！？!?'))):
+                    item['check_boundary'] = True
+                notes = {k:hints[k] for k in parts if k in hints}
+                if notes:
+                    item['candidates'] = notes
+            return json.dumps(item,ensure_ascii=False)
+
+        items = [display(keys) for keys in groups]
+        for start,end in pages(items):
+            if summary:
+                print('ここまでの要約',json.dumps(summary,ensure_ascii=False))
+            show(phase,items,start,end)
+            reply = ask(phase,turns,groups[end-1][-1])
+            if phase == 'LOCAL_SUMMARY':
+                summary = reply['summary'].strip()
+            if end < len(groups):
+                # Only the last displayed block and the following boundary can
+                # affect the next page's context. Keep original line IDs stable.
+                last = groups[end-1][-1]
+                items[end-1] = display(blocks(turns[:last])[-1])
+                items[end] = display(groups[end])
+
+    for t in turns:
+        if t.get('speaker_hint'):
+            anchors.setdefault(t['speaker'],[])
+    for name,times in list(anchors.items()):
+        spans = [(t['start'],t['end']) for t in turns if t['speaker']==name]
+        if spans:
+            anchors[name] = [at for at in times if any(a<=at<=b for a,b in spans)]
+        else:
+            del anchors[name]
+    (stage/'speakers.json').write_text(json.dumps(anchors,ensure_ascii=False)+'\n')
+    write_draft(stage,turns)
     return summary

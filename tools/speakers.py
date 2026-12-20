@@ -7,6 +7,7 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from drive_media import media
+from review_pages import pages
 
 from transcribe import HOME, SPEECH, run, has_video
 
@@ -281,26 +282,44 @@ def review_speakers(turns, anchors, folder, *, local_only):
                 item = dict(line=n, voice=turn.get('voice', ''), speaker=turn.get('speaker', ''),
                             candidate=hint, text=turn['text'])
                 print(json.dumps(item, ensure_ascii=False), file=stream)
-        print('SPEAKER_REVIEW ' + str(path), flush=True)
-        line = sys.stdin.readline()
-        if not line:
-            raise RuntimeError('話者判定の応答が中断されました')
-        reply = json.loads(line)
-        if reply == {'done': True}:
-            break
-        if not isinstance(reply, dict) or not reply or reply.keys() - {'voices', 'lines'}:
-            raise ValueError('話者判定では voices または lines を指定してください')
-        for key, changes in reply.items():
-            if not isinstance(changes, dict) or any(
-                    not isinstance(name, str) or name != name.strip() or '\n' in name
-                    for name in changes.values()):
-                raise ValueError('話者名が不正です')
-        mapping = reply.get('voices', {})
-        overrides = reply.get('lines', {})
-        if mapping.keys() - voices or overrides.keys() - {str(i) for i in range(1, len(turns)+1)}:
-            raise ValueError('存在しない話者IDまたは行番号です')
+        items = [json.dumps([i,t.get('voice',''),t.get('speaker',''),hint,t['text']],
+                            ensure_ascii=False, separators=(',',':'))
+                 for i,(t,hint) in enumerate(zip(turns,hints),1)]
+        chunks = list(pages(items)) if local_only else []
+        mapping: dict[str,str] = {}
+        overrides: dict[str,str] = {}
+        for start,end in chunks or [(0,len(items))]:
+            last = end == len(items)
+            if local_only:
+                print('SPEAKER_REVIEW', f'{start+1}-{end}/{len(items)}', 'line voice speaker candidate text')
+                print(*items[start:end],sep='\n')
+                print('最終ページ' if last else '次のページあり', flush=True)
+            else:
+                print('SPEAKER_REVIEW ' + str(path), flush=True)
+            while True:
+                line = sys.stdin.readline()
+                if not line:
+                    raise RuntimeError('話者判定の応答が中断されました')
+                try:
+                    reply = json.loads(line)
+                except json.JSONDecodeError:
+                    reply = None
+                if reply == ({'done':True} if last else {'next':True}):
+                    break
+                if (isinstance(reply,dict) and reply and reply.keys() <= {'voices','lines'}
+                        and all(isinstance(changes,dict) and all(isinstance(name,str)
+                            and name == name.strip() and '\n' not in name for name in changes.values())
+                            for changes in reply.values())
+                        and reply.get('voices',{}).keys() <= voices
+                        and reply.get('lines',{}).keys() <= {str(i) for i in range(1,end+1)}):
+                    mapping.update(reply.get('voices',{}))
+                    overrides.update(reply.get('lines',{}))
+                    break
+                print('話者の指定か、最終ページでは done、それ以外は next を送ってください', flush=True)
         revised = [overrides.get(str(i), mapping.get(t.get('voice'), hint))
                    for i, (t, hint) in enumerate(zip(turns, hints), 1)]
+        if revised == hints:
+            break
         hints = revised
 
     for turn, hint in zip(turns, hints):
