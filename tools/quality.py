@@ -113,7 +113,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         raw = json.loads((ev/'review.json').read_text())
         if raw['id'] != i or i not in ids:
             issues['認識区間欠落'].append(i)
-        conditions = list(log.get('local_passes', ['raw']))
+        conditions = ['raw']
         if i in log['reanalyzed'] or (log.get('pipeline')!='two-pass' and raw['reasons']):
             conditions += ['gain','clean','shift']
             if not (ev/'frame.png').is_file():
@@ -236,11 +236,13 @@ def has_blockers(issues):
     return bool(issues.keys() - ADVISORY)
 
 
-def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False):
+def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False, local_only=False):
     try:
         issues=check(base,draft,reference,check_deletions=check_deletions,check_gaps=check_gaps)
     except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError) as exc:
         issues={'検査不能':[str(exc)]}
+    if local_only:
+        issues = {label: items for label, items in issues.items() if label not in ADVISORY}
     for label,items in issues.items():
         prefix = '参考 ' if label in ADVISORY else ''
         print(f'{prefix}{label} ({len(items)})', *items)
@@ -268,6 +270,8 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
     files = {'transcript.jsonl', 'transcript.md', 'transcript.srt', 'speakers.json', 'summary.txt'}
     if kind == 'draft':
         files.remove('summary.txt')
+    else:
+        files.add('edition.txt')
     for entry in dest.rglob('*'):
         relative = entry.relative_to(dest)
         if entry.is_symlink():
@@ -294,6 +298,28 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
         raise OSError(error, os.strerror(error), str(dest))
 
 
+def publish(base, draft, dest, edition, summary=None):
+    if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
+        raise ValueError('入力データを含む出力先は置き換えられません')
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        stage=Path(temp)/'release'
+        stage.mkdir()
+        for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
+            shutil.copyfile(draft/name,stage/name)
+        for turn in rows(draft/'transcript.jsonl'):
+            for screen in turn.get('screens', []):
+                path = screen_path(screen)
+                (stage/'screens').mkdir(exist_ok=True)
+                if not (stage/path).exists():
+                    shutil.copyfile(draft/path, stage/path)
+        if summary:
+            summary = " ".join(summary.split())
+            (stage/"summary.txt").write_text(summary + "\n", encoding="utf-8")
+        (stage/"edition.txt").write_text(edition + "\n", encoding="utf-8")
+        install_release(stage, dest)
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('base',type=Path)
@@ -302,16 +328,14 @@ def main():
     p.add_argument('--check-gaps',action='store_true',help='発話検出と本文の100ミリ秒以上の空白を確認')
     p.add_argument('--check-deletions',action='store_true')
     p.add_argument('--render',action='store_true')
-    p.add_argument('--publish',type=Path)
-    p.add_argument('--summary', help='台帳に掲載する会話の要約')
     p.add_argument('--improve',type=Path,help='保留箇所を指定先で再認識し、訂正して再検査する')
     p.add_argument('--device',default='cpu')
     args=p.parse_args()
     base=args.base.resolve()
     draft=args.draft.resolve() if args.draft else base
     if args.improve:
-        if args.publish or args.render:
-            p.error('改善と確定版の出力・再描画は別々に指定してください')
+        if args.render:
+            p.error('改善と再描画は別々に指定してください')
         from improve import improve
         return improve(base,draft,args.improve,args.reference,device=args.device)
     if args.render:
@@ -321,26 +345,6 @@ def main():
         (draft/'transcript.md').write_text(md)
         (draft/'transcript.srt').write_text(srt)
     code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps)
-    if not code and args.publish:
-        dest = args.publish.parent.resolve() / args.publish.name
-        if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
-            p.error('入力データを含む出力先は置き換えられません')
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
-            stage=Path(temp)/'release'
-            stage.mkdir()
-            for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
-                shutil.copyfile(draft/name,stage/name)
-            for turn in rows(draft/'transcript.jsonl'):
-                for screen in turn.get('screens', []):
-                    path = screen_path(screen)
-                    (stage/'screens').mkdir(exist_ok=True)
-                    if not (stage/path).exists():
-                        shutil.copyfile(draft/path, stage/path)
-            if args.summary:
-                summary = " ".join(args.summary.split())
-                (stage/"summary.txt").write_text(summary + "\n", encoding="utf-8")
-            install_release(stage, dest)
     return code
 
 

@@ -48,6 +48,7 @@ class QualityTest(unittest.TestCase):
         self.write()
         self.assertEqual(publish(*args), 0)
         self.assertEqual((output/'transcript.md').read_bytes(), (self.draft/'transcript.md').read_bytes())
+        self.assertEqual((output/'edition.txt').read_text().strip(), '詳細版')
         self.assertEqual((output/'summary.txt').read_text().strip(), '新しい要約')
         self.assertEqual(check(self.base, output, self.ref), {})
         self.assertEqual(publish(*args), 0)

@@ -85,12 +85,11 @@ def cer(ref,hyp):
     return d[-1]/max(len(x),1)
 
 def process(args,out,log):
-    local_only=getattr(args,'local_only',False)
-    models=MODELS[::-1] if args.audit and not local_only else [DIALOGUE]
-    if local_only:
-        log['local_passes']=['raw','raw2']
+    models=MODELS[::-1] if args.audit else [DIALOGUE]
     if getattr(args,'resume_audio',False) and log.get('models') and not args.audit:
         models=log['models']
+    if getattr(args, 'local_only', False):
+        log['edition'] = '簡易版'
     src=args.video.resolve(strict=True)
     resume=getattr(args,"resume_audio",False)
     stream=None if resume else media(str(src))
@@ -179,8 +178,6 @@ def process(args,out,log):
         raw=folder/'raw.wav'
         clip(raw,lo,hi)
         candidates=recognize(folder,raw,'raw',lo,hi)
-        if local_only:
-            candidates.extend(recognize(folder,raw,'raw2',lo,hi))
         reasons=[]
         gaps=[]
         if args.audit:
@@ -303,12 +300,14 @@ def refresh_source(base, args):
 def complete(base, draft, dest, work, args):
     from improve import improve
     if args.local_only:
-        from quality import gate, rows
-        original=rows(base/'transcript.jsonl')
-        differences=[r['id'] for r in original if 'disagreement' in r['reasons']]
-        print(f"内蔵モデルの本文差分 {len(differences)}/{len(original)} 区間", *differences)
+        from quality import gate, publish
         improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True)
-        return gate(base,dest,args.reference)
+        code = gate(base, dest, args.reference, local_only=True)
+        if not code:
+            output = work.parent.parent/'output' if args.managed else base/'output'
+            publish(base, dest, output, '簡易版')
+            print(output)
+        return code
     code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex)
     if not args.codex:
         return code
@@ -326,15 +325,14 @@ if __name__=='__main__':
     p.add_argument('--codex',action='store_true',help='Codex セッションから原録画照合と出力まで続行')
     p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
-    p.add_argument('--local-only',action='store_true',help='対話版で同じ原音を2回認識して比較し、Astra 照合前の下書きと検査結果を出力')
+    p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に簡易版を出力')
     p.add_argument('--audit',action='store_true')
     p.add_argument('--initial-only',action='store_true',help='診断用。初回認識のみ実行')
     p.add_argument('--device',default='cpu',help='追加の日本語認識モデル用デバイス')
     args=p.parse_args()
     if args.local_only:
-        if args.codex or args.initial_only or args.repair_segments:
-            p.error('--local-only は --codex、--initial-only、--repair-segments と併用できません')
-        args.audit=True
+        if args.codex or args.initial_only or args.repair_segments or args.audit:
+            p.error('--local-only は --codex、--initial-only、--repair-segments、--audit と併用できません')
     if args.codex and (args.initial_only or args.output is not None):
         p.error('--codex は録画パスだけで実行してください')
     video=args.video.resolve(strict=True)
@@ -344,6 +342,7 @@ if __name__=='__main__':
         except (RuntimeError, ValueError, OSError, KeyError) as exc:
             p.error(f'Drive 接続前の確認に失敗しました。{exc}')
     managed = args.output is None
+    args.managed = managed
     if managed:
         meeting = video.parent.parent if video.parent.name=='source' and video.name in ('recording.mp4','recording.drive.json') else None
         work = meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work'
@@ -355,7 +354,7 @@ if __name__=='__main__':
             p.error('同名の別録画があります。出力先を指定してください')
         stat=video.stat()
         changed=prior.get('source_stat') and prior['source_stat']!=[stat.st_size,stat.st_mtime_ns]
-        if changed or (args.local_only and prior and prior.get('local_passes')!=['raw','raw2']):
+        if changed or (args.local_only and prior and prior.get("edition") != "簡易版"):
             if args.resume_audio:
                 p.error('録画または認識条件が変更されているため以前の音声は再利用できません')
             refresh_source(base, args)
@@ -370,7 +369,7 @@ if __name__=='__main__':
         elif prior.get('status')=='complete':
             if args.repair_segments:
                 p.error('既存の下書きは上書きできません')
-            if args.words or args.initial_only or args.track or (args.audit and not args.local_only):
+            if args.words or args.initial_only or args.track or args.audit:
                 p.error('条件を変更する場合は新しい出力先を指定してください')
             raise SystemExit(complete(base,draft if draft.exists() else base,draft,work,args))
         args.output=base

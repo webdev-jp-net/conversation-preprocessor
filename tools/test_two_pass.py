@@ -39,18 +39,50 @@ class TwoPassTest(unittest.TestCase):
             video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
             command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video), '--local-only']
             for _ in range(2):
-                subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
+                result = subprocess.run(command, check=True, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, text=True)
+                self.assertNotIn('draft', result.stdout)
+                self.assertNotIn('確認項目あり', result.stdout)
             self.assertEqual(list(work.iterdir()), [work/'local-only'])
             base = work/'local-only'
-            self.assertTrue((base/'draft/transcript.md').is_file())
+            output = work.parent/'output'
+            self.assertEqual((output/'edition.txt').read_text().strip(), '簡易版')
+            self.assertTrue((output/'transcript.md').is_file())
             lines = (base/'initial/transcript.jsonl').read_text().splitlines()
             self.assertTrue(lines)
             for line in lines:
                 row = json.loads(line)
-                self.assertEqual([c['model'] for c in row['candidates']], [transcribe.DIALOGUE]*2)
-                self.assertEqual([c['condition'] for c in row['candidates']], ['raw','raw2'])
+                self.assertEqual([c['model'] for c in row['candidates']], [transcribe.DIALOGUE])
+                self.assertEqual([c['condition'] for c in row['candidates']], ['raw'])
                 self.assertEqual(row['text'], row['candidates'][0]['text'])
             self.assertEqual(subprocess.run(command+['--codex']).returncode, 2)
+            promote = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),
+                       str(base/'initial'), '--draft', str(base/'draft'), '--publish', str(output)]
+            self.assertEqual(subprocess.run(promote).returncode, 2)
+            self.assertEqual((output/'edition.txt').read_text().strip(), '簡易版')
+
+    def test_interrupted_review_cannot_publish_from_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            meeting = Path(td)
+            video = meeting/'source/recording.mp4'
+            video.parent.mkdir()
+            video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
+            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video)]
+            subprocess.run(command + ['--local-only'], check=True)
+            output = meeting/'output'
+            def snapshot():
+                return {p.name: p.read_bytes() for p in output.iterdir()}
+            before = snapshot()
+            result = subprocess.run(command + ['--codex'], input='', capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('CODEX_REACTIONS', result.stdout)
+            self.assertEqual(snapshot(), before)
+            work = meeting/'work'
+            check = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),
+                     str(work/'initial'), '--draft', str(work/'draft')]
+            subprocess.run(check, check=True)
+            self.assertEqual(subprocess.run(check + ['--publish', str(output)]).returncode, 2)
+            self.assertEqual(snapshot(), before)
 
     def test_default_skips_enhancement(self):
         with tempfile.TemporaryDirectory() as td:

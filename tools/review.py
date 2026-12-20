@@ -8,7 +8,7 @@ from pathlib import Path
 from drive_media import media
 
 from improve import targets, write_draft
-from quality import install_tree, check, rows, screen_path, screen_note
+from quality import gate, publish as install_output, install_tree, check, rows, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
 from reactions import REACTIONS, collect, merge
 from transcribe import AUDIO_JOIN, save, union
@@ -226,11 +226,10 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
 
 def publish(base, draft, work, summary, reference, fallback):
     dest = work.parent/'output'
-    args=[sys.executable,str(Path(__file__).with_name('quality.py')),str(base),'--draft',str(draft),'--publish',str(dest)]
-    if summary:
-        args.extend(["--summary", summary])
-    if reference:
-        args.extend(['--reference',str(reference)])
-    code=subprocess.run(args).returncode
-    print(fallback if code else dest,flush=True)
+    if json.loads((base/'processing.json').read_text()).get('edition') == '簡易版':
+        raise ValueError('詳細版には専用の一次認識データが必要です')
+    code = gate(base, draft, reference)
+    if not code:
+        install_output(base, draft, dest, '詳細版', summary)
+    print(fallback if code else dest, flush=True)
     return code

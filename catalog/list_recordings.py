@@ -27,7 +27,7 @@ def main() -> None:
     with (CATALOG / "series.tsv").open(encoding="utf-8") as source:
         names = {row["series_id"]: row["name"] for row in csv.DictReader(source, delimiter="\t")}
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    writer.writerow(["録画ID", "シリーズ", "開始日時(JST)", "参加者（確認済み話者）", "内容サマリー", "成果物"])
+    writer.writerow(["録画ID", "シリーズ", "開始日時(JST)", "参加者（記録された話者）", "内容サマリー", "処理方式", "成果物"])
     recordings = ROOT / "recordings"
     for folder in sorted(recordings.glob("*/*")):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{4}", folder.name):
@@ -41,7 +41,7 @@ def main() -> None:
             summary = summary_file.read_text(encoding="utf-8").strip() if summary_file.is_file() else ""
             writer.writerow([
                 recording_id, name, folder.name,
-                participants(path), summary, path.relative_to(ROOT),
+                participants(path), summary, (path / "edition.txt").read_text(encoding="utf-8").strip(), path.relative_to(ROOT),
             ])
 
 

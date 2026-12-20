@@ -113,13 +113,15 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
         if reuse and draft!=base and turns==rows(draft/'transcript.jsonl') and speakers.exists() and anchors==json.loads(speakers.read_text()) and all(
                 (draft/name).exists() and (draft/name).read_bytes()==(stage/name).read_bytes()
                 for name in ['transcript.md','transcript.srt']):
-            print(draft)
+            if not prepare_only:
+                print(draft)
             return 0 if prepare_only else gate(base,draft,reference)
         if replace:
             install_tree(stage, dest, 'draft')
         else:
             stage.rename(dest)
-        print(dest)
+        if not prepare_only:
+            print(dest)
     return 0 if prepare_only else gate(base,dest,reference)
 
 

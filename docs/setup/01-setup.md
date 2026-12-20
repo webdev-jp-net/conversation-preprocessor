@@ -4,7 +4,7 @@
 
 ## 対応環境と役割
 
-現在の実装は、Apple Silicon 搭載 Mac と、原音を聞き取り映像を確認できる Codex（GPT-6.3 Astra）を前提としている。ローカルのモデルが音声認識・話者分離・音声強調を担当し、Codex は原音と映像を照合して発言を訂正する。追加の有料 API は使用しない。
+Apple Silicon 搭載 Mac 上でローカルモデルが音声認識と話者分離を行う。簡易版は機械検査と出力で完了する。詳細版では Codex（GPT-6.3 Astra）が原音と映像を照合して発言を訂正し、必要に応じて音声強調を使う。追加の有料 API は使用しない。
 
 | 要素 | 用途・確認済みの環境 |
 | --- | --- |
@@ -140,4 +140,4 @@ python3 tools/transcribe.py tests/fixtures/sample.mp4 "$sample_dir" --initial-on
   --reference tests/fixtures/ref.txt
 ```
 
-`processing.json` の `status` が `complete` なら一次認識処理が終了している。`cer` は正解がある検証素材に対する文字誤り率。`--initial-only` は原音照合と非言語の反応収集を省略する診断用の実行方法で、品質検査による保留と終了コード 2 が返る場合がある。実際の録画処理と原音照合・成果物出力は [文字起こし手順](../transcription/RUNBOOK.md) に記載している。
+`processing.json` の `status` が `complete` なら一次認識処理が終了している。`cer` は正解がある検証素材に対する文字誤り率。`--initial-only` は原音照合と非言語の反応収集を省略する診断用の実行方法で、品質検査による保留と終了コード 2 が返る場合がある。録画処理は [AGENTS.md](../../AGENTS.md) から実行環境に合う手順を選ぶ。
