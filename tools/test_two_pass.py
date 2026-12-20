@@ -82,6 +82,34 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(set(work.iterdir()), {base, work/'listening-sample.jsonl'})
             self.assertEqual(json.loads((base/'processing.json').read_text())['status'], 'complete')
 
+    def test_audio_only_editions(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            audio = root/'source/recording.m4a'
+            audio.parent.mkdir()
+            subprocess.run(['ffmpeg','-v','error','-i',transcribe.ROOT/'tests/fixtures/sample.mp4',
+                            '-vn',audio], check=True)
+            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(audio),
+                       '--speaker-review']
+            # Synthetic fixture replies exercise the protocol, not listening accuracy.
+            for option, edition, answers in [
+                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'summary':'合成音声'}]),
+                ('--codex', '詳細版', [dict(phase='candidate',start=0,reactions=[]),
+                     dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
+                data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])
+                result = subprocess.run(command+[option],input=data,capture_output=True,text=True,timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
+                self.assertIn('AUDIO_ONLY',result.stdout)
+                self.assertEqual((root/'output/edition.txt').read_text().strip(),edition)
+                self.assertFalse((root/'output/screens').exists())
+                if option == '--codex':
+                    packets = {line.split(' ',1)[0]:json.loads(line.split(' ',1)[1])
+                               for line in result.stdout.splitlines()
+                               if line.startswith(('CODEX_REACTIONS ', 'CODEX_MEDIA '))}
+                    self.assertIsNone(packets['CODEX_MEDIA']['image'])
+                    self.assertEqual(packets['CODEX_REACTIONS']['frames'], [])
+                    self.assertNotIn('（うなずき）',packets['CODEX_REACTIONS']['labels'])
+
     def test_local_only(self):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)/'work'

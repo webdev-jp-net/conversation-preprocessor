@@ -7,7 +7,7 @@ from pathlib import Path
 
 from drive_media import media
 from relisten import playback
-from transcribe import save
+from transcribe import save, has_video
 
 REACTIONS = ('（笑）', '（爆笑）', '（うなずき）', '（驚き）', '（難色）')
 WINDOW_SECONDS = 20
@@ -43,23 +43,26 @@ def collect(base, info, work, folder, turns, *, confirm=False):
 def inspect(base, info, folder, turns, a, b, phase, candidates=None):
     sound = folder / 'reaction.wav'
     sound.write_bytes(playback(base, [(a, b)]))
-    for path in folder.glob('reaction-*.jpg'):
-        path.unlink()
-    # A sequence is necessary to distinguish a nod from a still head pose.
-    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(a), '-i',
-                    media(info['source']), '-t', str(b-a), '-vf', 'fps=4:start_time=0',
-                    '-start_number', '0', str(folder/'reaction-%03d.jpg')], check=True)
-    frames = sorted(folder.glob('reaction-*.jpg'))
-    if not frames:
-        frame = folder/'reaction-000.jpg'
+    frames: list[Path] = []
+    if has_video(base):
+        for path in folder.glob('reaction-*.jpg'):
+            path.unlink()
+        # A sequence is necessary to distinguish a nod from a still head pose.
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(a), '-i',
-                        media(info['source']), '-frames:v', '1', str(frame)], check=True)
-        frames = [frame] if frame.is_file() else []
-    if not frames:
-        raise RuntimeError('反応確認用の映像がありません')
+                        media(info['source']), '-t', str(b-a), '-vf', 'fps=4:start_time=0',
+                        '-start_number', '0', str(folder/'reaction-%03d.jpg')], check=True)
+        frames = sorted(folder.glob('reaction-*.jpg'))
+        if not frames:
+            frame = folder/'reaction-000.jpg'
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(a), '-i',
+                            media(info['source']), '-frames:v', '1', str(frame)], check=True)
+            frames = [frame] if frame.is_file() else []
+        if not frames:
+            raise RuntimeError('反応確認用の映像がありません')
+    labels = REACTIONS if frames else tuple(r for r in REACTIONS if r != '（うなずき）')
     packet = dict(phase=phase, start=a, end=b, audio=str(sound), audio_start=max(a, info['offset']),
                   frames=[{'at': a+i/4, 'path': str(path)} for i, path in enumerate(frames)],
-                  labels=REACTIONS, candidates=candidates or [],
+                  labels=labels, candidates=candidates or [],
                   turns=[t for t in turns if t['start'] < b and t['end'] > a])
     while True:
         print('CODEX_REACTIONS '+json.dumps(packet, ensure_ascii=False), flush=True)
@@ -73,7 +76,7 @@ def inspect(base, info, folder, turns, a, b, phase, candidates=None):
         if not isinstance(result, list):
             continue
         for item in result:
-            if (item.get('text') not in REACTIONS or not isinstance(item.get('speaker'), str)
+            if (item.get('text') not in labels or not isinstance(item.get('speaker'), str)
                     or not a <= item['start'] < item['end'] <= b
                     or ('anchor' in item and (not item['speaker'] or not item['start'] <= item['anchor'] < item['end']))):
                 raise ValueError('反応の種類、話者または時刻が不正です')

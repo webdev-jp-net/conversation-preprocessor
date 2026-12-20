@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from drive_media import media
 
-from transcribe import HOME, SPEECH, run
+from transcribe import HOME, SPEECH, run, has_video
 
 
 def tracks(rttm, offset):
@@ -211,7 +211,7 @@ def recording_tracks(base):
 def speaker_draft(base, original):
     info = json.loads((base/'processing.json').read_text())
     spans = recording_tracks(base)
-    names = labels(read_labels(info['source'],spans)) if spans else {}
+    names = labels(read_labels(info['source'],spans)) if spans and has_video(base) else {}
     return separate(base,original,spans,names)
 
 
@@ -239,7 +239,7 @@ def revise_speakers(base, turns, anchors, spans=None, names=None):
     if not spans:
         return
     known = anchored_names(turns,anchors,spans)
-    if names is None and not known:
+    if names is None and not known and has_video(base):
         source = json.loads((base/'processing.json').read_text())['source']
         names = labels(read_labels(source,spans))
     matches = associate(spans,names) if names is not None else {}

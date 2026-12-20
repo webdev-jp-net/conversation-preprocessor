@@ -11,7 +11,7 @@ from improve import targets, write_draft
 from quality import gate, publish as install_output, install_tree, check, rows, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
 from reactions import REACTIONS, collect, merge
-from transcribe import AUDIO_JOIN, save, union
+from transcribe import AUDIO_JOIN, save, union, has_video
 
 
 def windows(duration, intervals):
@@ -28,6 +28,7 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
     selected={i:t for i,t in enumerate(turns,1) if t['start']<b and t['end']>a}
     pending=set(targets(issues,turns))
     sound=folder/'audio.wav'
+    video = has_video(base)
     frame=folder/'frame.jpg'
     dialogue = None
     original = playback(base,[(a,b)])
@@ -35,13 +36,14 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
         if enhanced and dialogue is None:
             dialogue=enhanced_dialogue(base,info,a,b)
         sound.write_bytes(Path(dialogue['audio']).read_bytes() if enhanced and dialogue else original)
-        at=next((max(a,t['start']) for i,t in selected.items() if i in pending),(a+b)/2)
-        frame.unlink(missing_ok=True)
-        subprocess.run(['ffmpeg','-nostdin','-v','error','-y','-ss',str(min(at+.4,(at+b)/2)),
-                        '-i',media(info['source']),'-frames:v','1','-vf','scale=960:-2',str(frame)],check=True)
-        if not frame.exists():
-            raise RuntimeError('映像フレームなし')
-        packet=dict(start=a,end=b,audio=str(sound),image=str(frame),slow=False,enhanced=enhanced,
+        if video:
+            at=next((max(a,t['start']) for i,t in selected.items() if i in pending),(a+b)/2)
+            frame.unlink(missing_ok=True)
+            subprocess.run(['ffmpeg','-nostdin','-v','error','-y','-ss',str(min(at+.4,(at+b)/2)),
+                            '-i',media(info['source']),'-frames:v','1','-vf','scale=960:-2',str(frame)],check=True)
+            if not frame.exists():
+                raise RuntimeError('映像フレームなし')
+        packet=dict(start=a,end=b,audio=str(sound),image=str(frame) if video else None,slow=False,enhanced=enhanced,
                     turns={i:[t['start'],t['end'],t['speaker'],t['text'],t['flags']] for i,t in selected.items()},
                     speaker_hints={i:t['speaker_hint'] for i,t in selected.items() if t.get('speaker_hint')},
                     candidates={i:list(dict.fromkeys(v['text'] for v in t.get('alternatives',[]) if v['text']))
@@ -81,6 +83,8 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
 
 
 def nameplate(info, at, folder):
+    if info.get('audio_only'):
+        raise ValueError('音声素材には画面がありません')
     if not 0 <= at < info["duration"]:
         raise ValueError("表示名の照合時刻が録画の範囲外です")
     image = folder / f"nameplate-{at}.png"
@@ -169,6 +173,7 @@ def final_review(draft, turns, info, folder):
 
 def finish(base, draft, work, reference, *, scan_reactions=False):
     info=json.loads((base/'processing.json').read_text())
+    info['audio_only'] = not has_video(base)
     turns=rows(draft/'transcript.jsonl')
     anchors=json.loads((draft/'speakers.json').read_text())
 

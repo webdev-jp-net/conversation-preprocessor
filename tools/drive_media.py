@@ -1,4 +1,4 @@
-"""List videos in a Drive folder or stream a selected recording."""
+"""List recordings in a Drive folder or stream a selected recording."""
 import argparse
 import atexit
 from functools import lru_cache
@@ -38,7 +38,7 @@ def list_folder(folder_id):
     if folder['mimeType'] != 'application/vnd.google-apps.folder' or not folder['capabilities']['canListChildren']:
         raise ValueError('指定したフォルダを一覧できません')
     params = {
-        'q': f"'{folder_id}' in parents and trashed = false and mimeType contains 'video/'",
+        'q': f"'{folder_id}' in parents and trashed = false and (mimeType contains 'video/' or mimeType contains 'audio/')",
         'fields': 'nextPageToken,incompleteSearch,files(id,name,size,md5Checksum)',
         'includeItemsFromAllDrives': 'true',
     }
@@ -75,7 +75,7 @@ def drive_reader(file_id, size, checksum):
 
 
 def serve(size, read):
-    route = '/' + secrets.token_urlsafe(32) + '/recording.mp4'
+    route = '/' + secrets.token_urlsafe(32) + '/recording'
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -93,7 +93,7 @@ def serve(size, read):
             if pos > end:
                 return self.send_error(416)
             self.send_response(206 if value else 200)
-            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Content-Type', 'application/octet-stream')
             self.send_header('Accept-Ranges', 'bytes')
             self.send_header('Content-Length', str(end-pos+1))
             if value:

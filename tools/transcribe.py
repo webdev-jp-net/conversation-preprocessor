@@ -84,6 +84,15 @@ def cer(ref,hyp):
         d=row
     return d[-1]/max(len(x),1)
 
+def has_video(base):
+    source = base/'evidence/source.json'
+    if not source.exists():
+        return True  # Older video fixtures have no probe metadata.
+    streams = json.loads(source.read_text())['streams']
+    return any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic')
+               for s in streams)
+
+
 def process(args,out,log):
     models=MODELS[::-1] if args.audit else [DIALOGUE]
     if getattr(args,'resume_audio',False) and log.get('models') and not args.audit:
@@ -237,6 +246,7 @@ def export_rows(out,rows,log,args):
 
 def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
     windows=log['windows']
+    video = has_video(out)
     pending=set(args.repair_segments)-set(log['reanalyzed'])
     intervals=[(r['candidates'][0]['start'],r['candidates'][0]['end'],r['id'])
                for r in rows if r['id'] in pending]
@@ -244,7 +254,6 @@ def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
     for row in rows:
         i=row['id']
         if i in pending:
-            stream=media(log['source'])
             a,b=windows[i]
             folder=out/'evidence'/f'{i:05}'
             raw=folder/'raw.wav'
@@ -252,11 +261,14 @@ def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
             lo,hi=candidates[0]['start'],candidates[0]['end']
             left=max(0,offset,(windows[i-1][1]+a)/2 if i else 0)
             right=(b+windows[i+1][0])/2 if i+1<len(windows) else end
-            mid=(a+b)/2
-            frame=folder/'frame.png'
-            if frame.exists(): frame.unlink()
-            ff('-ss',mid,'-i',stream,'-frames:v',1,frame)
-            if not frame.is_file(): raise ValueError('映像フレームなし')
+            if video:
+                stream=media(log['source'])
+                mid=(a+b)/2
+                frame=folder/'frame.png'
+                if frame.exists(): frame.unlink()
+                ff('-ss',mid,'-i',stream,'-frames:v',1,frame)
+                if not frame.is_file(): raise ValueError('映像フレームなし')
+                row.update(frame=str(frame.relative_to(out)),frame_time=mid)
             gain=folder/'gain.wav'
             clip(gain,lo,hi,'dynaudnorm=f=150:g=5')
             clean=folder/'clean.wav'
@@ -265,9 +277,8 @@ def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
             clip(alt,x,y)
             for f,label,u,v in [(gain,'gain',lo,hi),(clean,'clean',lo,hi),(alt,'shift',x,y)]:
                 candidates.extend(recognize(folder,f,label,u,v))
-            if words.get(str(i)):
+            if video and words.get(str(i)):
                 candidates.extend(recognize(folder,raw,'screen',lo,hi,words[str(i)]))
-            row.update(frame=str(frame.relative_to(out)),frame_time=mid)
             save(folder/'review.json',row)
 
 
@@ -299,6 +310,8 @@ def refresh_source(base, args):
 
 def complete(base, draft, dest, work, args):
     from improve import improve
+    if not has_video(base):
+        print('AUDIO_ONLY', flush=True)
     if args.local_only:
         from quality import gate, publish
         improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
@@ -355,7 +368,7 @@ if __name__=='__main__':
     managed = args.output is None
     args.managed = managed
     if managed:
-        meeting = video.parent.parent if video.parent.name=='source' and video.name in ('recording.mp4','recording.drive.json') else None
+        meeting = video.parent.parent if video.parent.name=='source' and (video.stem == 'recording' or video.name == 'recording.drive.json') else None
         work = meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work'
         if args.local_only:
             work=work/'local-only'

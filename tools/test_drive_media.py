@@ -23,6 +23,8 @@ class StreamTest(unittest.TestCase):
             ]
             self.assertEqual(list_folder('folder'), [dict(name='meeting.mp4', size=42, id='video', md5='abc')])
             auth.assert_called_once_with('keychain')
+            self.assertIn('audio%2F', request.call_args.args[0].full_url)
+            self.assertIn('video%2F', request.call_args.args[0].full_url)
             self.assertIn('pageToken=more', request.call_args.args[0].full_url)
             for call in request.call_args_list:
                 self.assertEqual(call.args[0].get_header('Authorization'), 'Bearer test')
@@ -82,6 +84,16 @@ class StreamTest(unittest.TestCase):
             read = drive_reader('sample', size, 'checksum')
             self.assertEqual(read(50,99),payload[50:100])
             self.assertNotIn('GOOGLE_DRIVE_ACCESS_TOKEN', os.environ)
+
+    def test_audio_stream(self):
+        path = Path(__file__).resolve().parents[1]/'tests/fixtures/sample.mp4'
+        data = subprocess.check_output(['ffmpeg','-v','error','-i',path,'-vn','-f','flac','-'])
+        server, url = serve(len(data), lambda a,b: data[a:b+1])
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        streams = subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_type',
+                                           '-of','csv=p=0',url])
+        self.assertEqual(streams.strip(), b'audio')
 
     def test_seek(self):
         path = Path(__file__).resolve().parents[1]/'tests/fixtures/sample.mp4'

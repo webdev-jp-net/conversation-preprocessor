@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from reactions import REACTIONS
-from transcribe import MODELS, cer, missing, norm, stamp
+from transcribe import MODELS, cer, has_video, missing, norm, stamp
 
 
 def rows(path):
@@ -102,6 +102,7 @@ def longest_deletion(source: str, result: str) -> int:
 def check(base: Path, draft: Path, reference=None, *, check_deletions=False, check_gaps=False):
     issues: dict[str, list] = defaultdict(list)
     log = json.loads((base/'processing.json').read_text())
+    video = has_video(base)
     duration = float(log['duration'])
     if log['status'] != 'complete' or not Path(log['source']).is_file() or not 0 < duration < math.inf:
         issues['原本または処理状態'].append('全体')
@@ -125,7 +126,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         conditions = ['raw']
         if i in log['reanalyzed'] or (log.get('pipeline')!='two-pass' and raw['reasons']):
             conditions += ['gain','clean','shift']
-            if not (ev/'frame.png').is_file():
+            if video and not (ev/'frame.png').is_file():
                 issues['画面欠落'].append(i)
         for cond in conditions:
             models=log.get('models') or MODELS
@@ -224,6 +225,10 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         issues['原音照合前'].append('一次認識')
     else:
         for turn in turns:
+            if not video:
+                if turn.get('screens'):
+                    issues['音声素材への画面参照'].append(turn['start'])
+                continue
             for screen in turn.get('screens', []):
                 path = draft / screen_path(screen)
                 with path.open('rb') as file:

@@ -32,6 +32,17 @@ class QualityTest(unittest.TestCase):
     def issues(self):
         return check(self.base,self.draft,self.ref)
 
+    def test_audio_without_video_keeps_audio_checks(self):
+        ev = self.base/'evidence'
+        (ev/'00000/frame.png').unlink()
+        self.assertIn('画面欠落', self.issues())
+        save(ev/'source.json', dict(streams=[dict(codec_type='audio'),
+             dict(codec_type='video', disposition=dict(attached_pic=1))]))
+        self.assertNotIn('画面欠落', self.issues())
+        self.turns[0]['end'] = 999
+        self.write()
+        self.assertIn('時刻逆転・重複・範囲外', self.issues())
+
     def test_empty_recognition_is_local_to_its_window(self):
         from quality import publish, rows
         path = self.base/'transcript.jsonl'
