@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 from drive_media import media
 
+from supplement import compare
 from improve import targets, write_draft
 from quality import gate, publish as install_output, install_tree, check, rows, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
@@ -22,6 +23,45 @@ def windows(duration, intervals):
             yield left, min(duration,round(end+.6,6)) if end==b else end
             left=end
             a=end
+
+
+def regroup(turns, selected, groups, a, b):
+    """Apply boundaries heard in this clip using the packet's original line numbers."""
+    replacements: dict[int, list[dict]] = {}
+    for group in groups:
+        ids, parts = group['lines'], group['parts']
+        if (not isinstance(ids, list) or not ids or not isinstance(parts, list) or not parts
+                or any(type(i) is not int or i not in selected or i in replacements for i in ids)
+                or ids != list(range(ids[0], ids[-1]+1))):
+            raise ValueError('再分割には今回の連続した発言番号が必要です')
+        old = [selected[i] for i in ids]
+        segment = old[0]['segment']
+        if any(t.get('segment') != segment or t.get('reaction') or t.get('screens')
+               or not a <= t['start'] < t['end'] <= b for t in old):
+            raise ValueError('同じ認識区間の、原音を確認できた通常発言だけを指定してください')
+        lo, hi = old[0]['start'], max(t['end'] for t in old)
+        fresh: list[dict] = []
+        for part in parts:
+            if (not isinstance(part, dict) or not {'start','end','text','speaker'} <= part.keys()
+                    or part.keys() - {'start','end','text','speaker','overlap'}
+                    or not isinstance(part['speaker'],str) or not isinstance(part['text'],str)
+                    or not part['text'].strip() or not lo <= part['start'] < part['end'] <= hi):
+                raise ValueError('再分割した発言の時刻・本文・話者を確認してください')
+            if 'overlap' in part and type(part['overlap']) is not bool:
+                raise ValueError('重なりは真偽値で指定してください')
+            if fresh:
+                prev = fresh[-1]
+                if part['start'] < prev['start'] or (part['start'] < prev['end'] and not (
+                        part.get('overlap') is True and part['speaker'] and prev['speaker']
+                        and part['speaker'] != prev['speaker'])):
+                    raise ValueError('再分割した発言の順序または重なりが不正です')
+            fresh.append(dict(part, segment=segment, flags=[]))
+        if fresh[0]['start'] != lo or max(t['end'] for t in fresh) != hi:
+            raise ValueError('再分割の前後で対象の開始・終了時刻を維持してください')
+        replacements[ids[0]] = fresh
+        for i in ids[1:]:
+            replacements[i] = []
+    return [part for i,t in enumerate(turns,1) for part in replacements.get(i,[t])]
 
 
 def review_window(base, folder, info, turns, issues, a, b, enhanced):
@@ -45,9 +85,13 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
                 raise RuntimeError('映像フレームなし')
         packet=dict(start=a,end=b,audio=str(sound),image=str(frame) if video else None,slow=False,enhanced=enhanced,
                     turns={i:[t['start'],t['end'],t['speaker'],t['text'],t['flags']] for i,t in selected.items()},
+                    segments={i:t.get('segment') for i,t in selected.items() if not t.get('reaction')},
                     speaker_hints={i:t['speaker_hint'] for i,t in selected.items() if t.get('speaker_hint')},
                     candidates={i:list(dict.fromkeys(v['text'] for v in t.get('alternatives',[]) if v['text']))
                                 for i,t in selected.items() if i in pending})
+        if info.get('supplement_notes'):
+            packet['supplement_notes'] = {i:info['supplement_notes'][id(t)] for i,t in selected.items()
+                                          if id(t) in info['supplement_notes']}
         if dialogue:
             packet['enhanced_dialogue']=dialogue
         print('CODEX_MEDIA '+json.dumps(packet,ensure_ascii=False),flush=True)
@@ -62,6 +106,17 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
         if answer.get('enhance') and not enhanced:
             enhanced=True
             continue
+        if 'expand' in answer:
+            ids = answer['expand']
+            if (not isinstance(ids, list) or not ids or
+                    any(type(i) is not int or i not in selected for i in ids)):
+                print('表示中の発言番号を指定してください', flush=True)
+                continue
+            lo = min(a, *(selected[i]['start'] for i in ids))
+            hi = max(b, *(selected[i]['end'] for i in ids))
+            if lo < a or hi > b:
+                return review_window(base,folder,info,turns,issues,lo,hi,False)
+            continue
         if answer.get('replay'):
             enhanced=False
             continue
@@ -69,6 +124,14 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
             return None
         if answer.get('heard') is not True or answer.get('start')!=a:
             continue
+        if answer.get('regroup'):
+            try:
+                if answer.get('edits') or answer.get('insert'):
+                    raise ValueError('再分割は単独で指定してください')
+                turns[:] = regroup(turns, selected, answer['regroup'], a, b)
+            except (ValueError, TypeError, KeyError) as exc:
+                print('再分割を再送してください', str(exc), flush=True)
+                continue
         for key,edit in answer.get('edits',{}).items():
             t=selected[int(key)]
             if not edit.keys() <= {'speaker','text','flags','start','end','overlap'}:
@@ -171,7 +234,7 @@ def final_review(draft, turns, info, folder):
     raise RuntimeError('最終通読が中断されました')
 
 
-def finish(base, draft, work, reference, *, scan_reactions=False):
+def finish(base, draft, work, reference, *, scan_reactions=False, supplement=None):
     info=json.loads((base/'processing.json').read_text())
     info['audio_only'] = not has_video(base)
     turns=rows(draft/'transcript.jsonl')
@@ -190,7 +253,12 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
         with tempfile.TemporaryDirectory(dir=work) as tmp:
             collect(base, info, work, Path(tmp), turns)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
+        hints = compare(supplement, turns, Path(tmp))
+        if hints:
+            print("CODEX_CANDIDATES", json.dumps(hints, ensure_ascii=False), flush=True)
         changed,pending,summary=proofread(draft,turns,anchors,info,Path(tmp))
+    info['supplement_notes'] = {id(turns[int(k)-1]):v for k,v in hints.items()}
+    pending.update(map(int, hints))
     if changed:
         draft=checkpoint()
     issues=check(base,draft,reference)
@@ -215,7 +283,7 @@ def finish(base, draft, work, reference, *, scan_reactions=False):
             if answer is None:
                 print(f'原音未確認 {a:g}〜{b:g} 秒。下書き {draft}',flush=True)
                 return 2
-            if not any(answer.get(k) for k in ('edits','insert','anchors')):
+            if not any(answer.get(k) for k in ('edits','insert','anchors','regroup')):
                 continue
             anchors.update(answer.get('anchors',{}))
             draft=checkpoint()

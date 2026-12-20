@@ -310,6 +310,8 @@ def refresh_source(base, args):
 
 def complete(base, draft, dest, work, args):
     from improve import improve
+    from supplement import supplied
+    supplement = supplied(args.video, args.supplement) if args.speaker_review else None
     if not has_video(base):
         print('AUDIO_ONLY', flush=True)
     if args.local_only:
@@ -321,7 +323,7 @@ def complete(base, draft, dest, work, args):
             if args.speaker_review:
                 from local_review import review
                 checked = Path(temp)
-                summary = review(dest, checked)
+                summary = review(dest, checked, supplement)
             code = gate(base, checked, args.reference, local_only=True)
             if not code:
                 output = work.parent.parent/'output' if args.managed else base/'output'
@@ -333,7 +335,7 @@ def complete(base, draft, dest, work, args):
     if not args.codex:
         return code
     from review import finish
-    return finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True)
+    return finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True, supplement=supplement)
 
 
 if __name__=='__main__':
@@ -342,7 +344,8 @@ if __name__=='__main__':
     p.add_argument('output',type=Path,nargs='?')
     p.add_argument('--track',type=int,default=0)
     p.add_argument('--words',type=Path)
-    p.add_argument('--reference',type=Path)
+    p.add_argument('--reference',type=Path,help='検証素材専用の正解文')
+    p.add_argument('--supplement',type=Path,help='任意の補助書き起こし')
     p.add_argument('--codex',action='store_true',help='Codex セッションから原録画照合と出力まで続行')
     p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
@@ -352,6 +355,8 @@ if __name__=='__main__':
     p.add_argument('--initial-only',action='store_true',help='診断用。初回認識のみ実行')
     p.add_argument('--device',default='cpu',help='追加の日本語認識モデル用デバイス')
     args=p.parse_args()
+    if args.supplement and not args.speaker_review:
+        p.error('--supplement は --speaker-review と併用してください')
     if args.speaker_review and not (args.codex or args.local_only):
         p.error('--speaker-review は --codex または --local-only と併用してください')
     if args.local_only:

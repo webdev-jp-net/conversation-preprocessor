@@ -4,6 +4,7 @@ import shutil
 
 from quality import UNKNOWN_SOUND, rows, write_draft
 from transcribe import norm
+from supplement import compare
 
 
 def can_join(left, right):
@@ -47,7 +48,7 @@ def ask(phase, fields):
         print(phase, '応答を再送してください', sorted(fields), flush=True)
 
 
-def review(draft, stage):
+def review(draft, stage, supplement=None):
     turns = rows(draft/'transcript.jsonl')
     lines = {str(i): t for i, t in enumerate(turns, 1)}
     eligible = set()
@@ -84,6 +85,8 @@ def review(draft, stage):
             blocks.append([])
         blocks[-1].append(key)
 
+    hints = compare(supplement, turns, stage)
+
     def block_text(keys):
         return ''.join(lines[k]['text'] for k in keys)
 
@@ -94,7 +97,8 @@ def review(draft, stage):
         check = bool(prior and prior['speaker'] != first['speaker']
                      and norm(prior['text']) and norm(first['text'])
                      and not prior['text'].rstrip().endswith(tuple('。！？!?')))
-        return json.dumps(dict(speaker=first['speaker'], check_boundary=check,
+        notes = {k:hints[k] for k in keys if k in hints}
+        return json.dumps(dict(**(dict(candidates=notes) if notes else {}), speaker=first['speaker'], check_boundary=check,
             text=block_text(keys), parts={k:lines[k]['text'] for k in keys}), ensure_ascii=False)
 
     items = [display(i) for i in range(len(blocks))]
