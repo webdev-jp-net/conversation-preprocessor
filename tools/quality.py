@@ -40,6 +40,9 @@ def screen_note(screen, turn):
     return f"[{label}]({screen_path(screen)})"
 
 
+UNKNOWN_SOUND = '［判別不明音］'
+
+
 def render(turns):
     paragraphs, cues = [], []
     groups: list[tuple[float,float,list[str]]] = []
@@ -60,11 +63,12 @@ def render(turns):
         start, end = stamp(turn['start']), stamp(turn['end'])
         speaker = turn.get('speaker') or '話者未特定'
         text = turn['text']
-        paragraphs.append(f"**{start[:8]}　{speaker}**  \n{text}")
+        label = '' if text == UNKNOWN_SOUND else '　' + speaker
+        paragraphs.append(f"**{start[:8]}{label}**  \n{text}")
         if turn.get('screens'):
             links = '・'.join(screen_note(item, turn) for item in turn['screens'])
             paragraphs[-1] += f'  \n［画面参照 {links}］'
-        line=f'{speaker}　{text}'
+        line = text if text == UNKNOWN_SOUND else f'{speaker}　{text}'
         if groups and turn['start']<groups[-1][1]:
             a,b,lines=groups[-1]
             groups[-1]=(a,max(b,turn['end']),lines+[line])
@@ -103,8 +107,10 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         issues['原本または処理状態'].append('全体')
     original = rows(base/'transcript.jsonl')
     turns = rows(draft/'transcript.jsonl')
-    if not original or not turns:
+    if not original or not any(norm(t['text']) and t['text'] != UNKNOWN_SOUND
+                               and not t.get('reaction') for t in turns):
         issues['空の文字起こし'].append('全体')
+    unrecognized = {r['id'] for r in original if not norm(r['text'])}
     ids = {r['id'] for r in original}
     if len(ids) != len(original):
         issues['重複ID'].append('原データ')
@@ -112,6 +118,9 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         ev = base/'evidence'/f'{i:05}'
         raw = json.loads((ev/'review.json').read_text())
         if raw['id'] != i or i not in ids:
+            issues['認識区間欠落'].append(i)
+        if i in unrecognized and (norm(raw['text']) or any(
+                norm(c['text']) for c in raw.get('candidates', []) if c.get('source') == raw.get('selected'))):
             issues['認識区間欠落'].append(i)
         conditions = ['raw']
         if i in log['reanalyzed'] or (log.get('pipeline')!='two-pass' and raw['reasons']):
@@ -164,12 +173,19 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             if key not in ids:
                 issues['存在しない区間'].append(n)
         name=t.get('speaker','').strip()
+        if t['text'] == UNKNOWN_SOUND:
+            if reaction or name or key not in unrecognized:
+                issues['判別不明音の対応ずれ'].append(n)
+            continue
         anchors=speakers.get(name,[])
         if not name or re.search('不明|未特定|^話者|^Speaker',name,re.I) or not any(
             isinstance(x,(int,float)) and 0<=x<duration for x in anchors):
             issues['話者未確認'].append(n)
         if not norm(t['text']):
-            issues['空の文字起こし'].append(n)
+            if not reaction and (key in unrecognized or t['text'].strip()):
+                issues['聞き直し'].append(n)
+            else:
+                issues['空の文字起こし'].append(n)
         elif t.get('flags') or re.search(
                 '不明瞭|聞き取|要確認|音切れ|候補[：:]|［|…{2}|／',t['text']):
             issues['聞き直し'].append(n)
@@ -177,6 +193,10 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             issues['重複候補'].append(n)
     for r in original:
         group=by_id[r['id']]
+        if not group and r['id'] in unrecognized:
+            continue
+        if group and r['id'] not in unrecognized and not any(norm(t['text']) for t in group):
+            issues['空の文字起こし'].append(r['id'])
         if not group or any(t['start']<r['start']-.3 or t['end']>r['end']+.3 for t in group):
             issues['発話欠落・対応ずれ'].append(r['id'])
         if draft != base:
@@ -220,7 +240,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 issues['出力不一致'].append(name)
     if reference:
         gold=reference.read_text()
-        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns if not t.get('reaction')))>0:
+        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns if not t.get('reaction') and t['text'] != UNKNOWN_SOUND))>0:
             issues['正解文と相違'].append('検証素材')
     return dict(issues)
 
@@ -298,6 +318,32 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
         raise OSError(error, os.strerror(error), str(dest))
 
 
+def write_draft(dest, turns):
+    md,srt=render(turns)
+    (dest/'transcript.jsonl').write_text(''.join(json.dumps(t,ensure_ascii=False)+'\n' for t in turns))
+    (dest/'transcript.md').write_text(md)
+    (dest/'transcript.srt').write_text(srt)
+
+
+def publication_turns(turns, windows):
+    # Keep the original recognition windows in work/ for inspection and resumption.
+    result: list[dict] = []
+    for turn in turns:
+        if norm(turn['text']):
+            result.append(turn.copy())
+        elif (turn['text'].strip() and result and not result[-1].get('reaction')
+              and result[-1].get('segment') == turn.get('segment')):
+            result[-1]['text'] += turn['text']
+    if windows:
+        retained = {t.get('segment') for t in result if not t.get('reaction')}
+        for window in windows:
+            if not norm(window['text']) and window['id'] not in retained:
+                result.append(dict(segment=window['id'], start=window['start'], end=window['end'],
+                                   speaker='', text=UNKNOWN_SOUND, flags=[]))
+        result.sort(key=lambda t: t['start'])
+    return result
+
+
 def publish(base, draft, dest, edition, summary=None):
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
         raise ValueError('入力データを含む出力先は置き換えられません')
@@ -305,9 +351,22 @@ def publish(base, draft, dest, edition, summary=None):
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         stage=Path(temp)/'release'
         stage.mkdir()
-        for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
-            shutil.copyfile(draft/name,stage/name)
-        for turn in rows(draft/'transcript.jsonl'):
+        original = rows(draft/'transcript.jsonl')
+        windows = rows(base/'transcript.jsonl') if edition == '簡易版' else []
+        turns = publication_turns(original, windows)
+        if turns == original:
+            for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
+                shutil.copyfile(draft/name,stage/name)
+        else:
+            write_draft(stage, turns)
+            speakers = json.loads((draft/'speakers.json').read_text())
+            kept = {}
+            for name, times in speakers.items():
+                intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
+                if intervals:
+                    kept[name] = [at for at in times if any(a <= at <= b for a,b in intervals)]
+            (stage/'speakers.json').write_text(json.dumps(kept, ensure_ascii=False)+'\n')
+        for turn in turns:
             for screen in turn.get('screens', []):
                 path = screen_path(screen)
                 (stage/'screens').mkdir(exist_ok=True)

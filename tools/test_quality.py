@@ -32,6 +32,45 @@ class QualityTest(unittest.TestCase):
     def issues(self):
         return check(self.base,self.draft,self.ref)
 
+    def test_empty_recognition_is_local_to_its_window(self):
+        from quality import publish, rows
+        path = self.base/'transcript.jsonl'
+        first = rows(path)[0]
+        empty: dict = dict(first, id=1, start=5.9, end=6.1, text='', candidates=[])
+        with path.open('a') as out:
+            out.write(json.dumps(empty)+'\n')
+        log = json.loads((self.base/'processing.json').read_text())
+        log['windows'].append([5.9,6.1])
+        save(self.base/'processing.json', log)
+        evidence = self.base/'evidence'
+        shutil.copytree(evidence/'00000', evidence/'00001')
+        save(evidence/'00001/review.json', empty)
+        self.turns.append(dict(segment=0, start=5.822, end=5.85, speaker='', text='?'))
+        self.turns.append(dict(segment=1, start=5.9, end=6.1, speaker='', text=''))
+        self.write()
+        for local in (True, False):
+            self.assertEqual(gate(self.base,self.draft,self.ref,local_only=local),0)
+        output = self.base.parent/'output'
+        publish(self.base,self.draft,output,'簡易版')
+        result = rows(output/'transcript.jsonl')
+        self.assertEqual([t['text'] for t in result], [self.turns[0]['text']+'?', '［判別不明音］'])
+        self.assertEqual((result[1]['start'],result[1]['end'],result[1]['speaker']), (5.9,6.1,''))
+        for ext in ('md','srt'):
+            text = (output/f'transcript.{ext}').read_text()
+            self.assertEqual(text.count('［判別不明音］'),1)
+            self.assertNotIn('話者未特定',text)
+        self.assertFalse(has_blockers(check(self.base,output,self.ref)))
+        publish(self.base,self.draft,output,'詳細版')
+        self.assertNotIn('［判別不明音］', (output/'transcript.md').read_text())
+        self.turns[0]['text'] = ''
+        self.write()
+        self.assertTrue(has_blockers(check(self.base,self.draft)))
+
+    def test_recognized_segment_cannot_be_removed(self):
+        self.turns.clear()
+        self.write()
+        self.assertIn('発話欠落・対応ずれ',check(self.base,self.draft))
+
     def test_replace_release_only_after_success(self):
         from review import publish
 

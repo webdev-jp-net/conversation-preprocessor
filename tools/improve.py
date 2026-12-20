@@ -3,7 +3,7 @@ import argparse
 import json
 import tempfile
 from pathlib import Path
-from quality import install_tree, check, gate, render, rows
+from quality import install_tree, check, gate, write_draft, rows
 from relisten import recognize
 from speakers import recording_tracks, review_speakers, revise_speakers, speaker_draft
 from transcribe import MODELS, save, union
@@ -18,13 +18,6 @@ def targets(issues, turns):
     groups = {i for key in PER_GROUP for i in issues.get(key,[])}
     ids.update(n for n,t in enumerate(turns,1) if t.get('segment') in groups)
     return sorted(ids)
-
-
-def write_draft(dest, turns):
-    md,srt=render(turns)
-    (dest/'transcript.jsonl').write_text(''.join(json.dumps(t,ensure_ascii=False)+'\n' for t in turns))
-    (dest/'transcript.md').write_text(md)
-    (dest/'transcript.srt').write_text(srt)
 
 
 def restore_missing(original, turns):
