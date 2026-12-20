@@ -3,13 +3,43 @@ import unittest
 from urllib.request import Request, urlopen
 from pathlib import Path
 from drive_auth import authorize
-from drive_media import drive_reader, serve
+from drive_media import drive_reader, serve, list_folder, use_default_client
 from unittest.mock import patch
 from io import BytesIO
 import os
 
 
 class StreamTest(unittest.TestCase):
+    def test_folder_uses_project_auth_and_all_pages(self):
+        with patch.dict(os.environ, {}, clear=True), patch('drive_media.authorize') as auth, \
+                patch('drive_media.build_opener') as opener:
+            use_default_client()
+            auth.return_value.return_value = 'test'
+            request = opener.return_value.open
+            request.side_effect = [
+                BytesIO(b'{"mimeType":"application/vnd.google-apps.folder","capabilities":{"canListChildren":true}}'),
+                BytesIO(b'{"files":[],"nextPageToken":"more"}'),
+                BytesIO(b'{"files":[{"name":"meeting.mp4","size":"42","id":"video","md5Checksum":"abc"}]}'),
+            ]
+            self.assertEqual(list_folder('folder'), [dict(name='meeting.mp4', size=42, id='video', md5='abc')])
+            auth.assert_called_once_with('keychain')
+            self.assertIn('pageToken=more', request.call_args.args[0].full_url)
+            for call in request.call_args_list:
+                self.assertEqual(call.args[0].get_header('Authorization'), 'Bearer test')
+
+    def test_folder_empty_denied_and_incomplete(self):
+        folder = b'{"mimeType":"application/vnd.google-apps.folder","capabilities":{"canListChildren":true}}'
+        with patch('drive_media.drive_request') as client:
+            request = client.return_value
+            request.side_effect = [BytesIO(folder), BytesIO(b'{"files":[]}')]
+            self.assertEqual(list_folder('folder'), [])
+            request.side_effect = [BytesIO(folder.replace(b'true', b'false'))]
+            with self.assertRaises(ValueError):
+                list_folder('folder')
+            request.side_effect = [BytesIO(folder), BytesIO(b'{"incompleteSearch":true,"files":[]}')]
+            with self.assertRaises(RuntimeError):
+                list_folder('folder')
+
     def test_keychain_reuse_after_restart(self):
         with patch('drive_auth.load_client', return_value=dict(client_id='test', client_secret='test')), \
              patch('drive_auth.read_refresh', side_effect=[None, 'saved']), \

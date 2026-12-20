@@ -1,5 +1,7 @@
 # 簡易版の文字起こし
 
+Drive の録画は、所在の確認を始める前に必ず [プロジェクトの Drive 接続手順](../setup/google-drive.md) を読む。
+
 [台帳の運用](../catalog/RUNBOOK.md) に従い、指定録画の保存先を特定する。ローカルでは `source/recording.mp4` を使う。Drive では対象動画の id、size（整数）、md5 を `source/recording.drive.json` に保存し、下記の入力をそのファイルに替える。
 
 ```sh

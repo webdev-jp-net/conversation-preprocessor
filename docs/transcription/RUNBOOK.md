@@ -1,5 +1,7 @@
 # 録画の文字起こし
 
+Drive の録画は、所在の確認を始める前に必ず [プロジェクトの Drive 接続手順](../setup/google-drive.md) を読む。
+
 詳細版は Codex＋GPT-6.3 Astra が原音と映像を直接照合し、出力後の確認まで行う。元の録画は変更・削除しない。再処理が正常に完了したら既存の成果物を置き換える。
 
 ## 録画の保存先
@@ -19,7 +21,7 @@ draft="$meeting/work/draft"
 
 Drive の場合は対象の動画のメタデータからファイル ID、バイト数、MD5 を取得する。`$meeting/source/recording.drive.json` に `{"id":"ファイルID","size":123456,"md5":"MD5の値"}` の形式で実値を保存する。size は整数。既存のファイルは同じ内容なら再利用し、異なる録画なら開始日時と保存先を再確認する。
 
-`python3 tools/transcribe.py "$meeting/source/recording.drive.json" --codex` で開始する。Google Cloud 側の設定や認証情報の登録については [Google Drive の認証](../setup/google-drive.md) を参照できる。キーチェーンの OAuth クライアントを使う場合、初回の許可で Drive 読み取り用の更新トークンを同じ Mac のキーチェーンに保存する。以後は起動時に自動更新する。初回または許可の失効で Google 認証が必要なときは同じプロセスを維持し、表示されたローカル認証ページを開いて利用者にアカウント選択を案内する。認証後はそのプロセスで部分読み取りと照合を続行する。
+`python3 tools/transcribe.py "$meeting/source/recording.drive.json" --codex` で開始する。キーチェーンの OAuth クライアントを使う場合、初回の許可で Drive 読み取り用の更新トークンを同じ Mac のキーチェーンに保存する。以後は起動時に自動更新する。初回または許可の失効で Google 認証が必要なときは同じプロセスを維持し、表示されたローカル認証ページを開いて利用者にアカウント選択を案内する。認証後はそのプロセスで部分読み取りと照合を続行する。
 
 ## 話者名を決めるとき
 
