@@ -12,6 +12,57 @@ import transcribe
 
 
 class TwoPassTest(unittest.TestCase):
+    def test_local_review_preserves_timing_and_speaker_boundaries(self):
+        from local_review import review
+        from quality import rows, write_draft
+        with tempfile.TemporaryDirectory() as td:
+            draft = Path(td)
+            stage = draft/'stage'
+            stage.mkdir()
+            turns = [dict(start=i, end=i+1, speaker=name, text=text)
+                     for i, (name, text) in enumerate([
+                         ('甲','技'), ('甲','術'), ('乙','下取り2回'), ('乙','はい。')])]
+            write_draft(draft, turns)
+            (draft/'speakers.json').write_text('{}')
+            answers = [{'join':[3], 'break':[]}, {'join':[], 'break':[4]},
+                       {'corrections':{'3':''}}, {'corrections':{'3':'下塗り2回'}},
+                       {'summary':'塗装の話'}]
+            with patch('builtins.input', side_effect=map(json.dumps, answers)):
+                self.assertEqual(review(draft, stage), '塗装の話')
+            self.assertEqual(rows(draft/'transcript.jsonl'), turns)
+            turns[1]['join_previous'] = True
+            turns[2]['text'] = '下塗り2回'
+            self.assertEqual(rows(stage/'transcript.jsonl'), turns)
+            for ext in ('md', 'srt'):
+                self.assertIn('技術', (stage/f'transcript.{ext}').read_text())
+
+    def test_review_across_pages(self):
+        import io
+        from local_review import review, pages
+        from quality import rows, write_draft
+        with tempfile.TemporaryDirectory() as td:
+            draft = Path(td)
+            stage = draft/'stage'
+            stage.mkdir()
+            turns = [dict(start=i, end=i+1, speaker=name, text=text)
+                     for i, (name, text) in enumerate([
+                         ('甲','そうですね。お'), ('乙','見'), ('乙','合いですね。')])]
+            write_draft(draft, turns)
+            (draft/'speakers.json').write_text('{}')
+            answers = [{'join':[], 'break':[]} for _ in turns] + [
+                {'corrections':{'2':'先回り'}}, {'corrections':{}},
+                {'corrections':{'1':'そうですね。','2':'お見'}},
+                {'summary':'前半の話'}, {'summary':'会話全体'}]
+            output = io.StringIO()
+            with patch('local_review.pages', lambda items: pages(items, 1)), \
+                    patch('sys.stdout', output), patch('builtins.input', side_effect=map(json.dumps, answers)):
+                self.assertEqual(review(draft, stage), '会話全体')
+            self.assertIn('"check_boundary": true', output.getvalue())
+            self.assertIn('ここまでの要約', output.getvalue())
+            self.assertIn('お見合いですね。', output.getvalue())
+            self.assertEqual([t['text'] for t in rows(stage/'transcript.jsonl')],
+                             ['そうですね。','お見','合いですね。'])
+
     def test_changed_source_uses_fixed_paths(self):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)/'work'
@@ -73,13 +124,17 @@ class TwoPassTest(unittest.TestCase):
             def run_review(*answers):
                 data = ''.join(json.dumps(answer)+'\n' for answer in answers)
                 return subprocess.run(command, input=data, capture_output=True, text=True)
-            first = run_review(dict(done=True))
+            finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}), dict(summary='テスト会話')]
+            first = run_review(*finish)
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'
             self.assertIn('speaker_0', transcript.read_text())
-            second = run_review(dict(voices={'speaker_0':'田中'}), dict(done=True))
+            second = run_review(dict(voices={'speaker_0':'田中'}), *finish)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)
+            self.assertEqual((output/'summary.txt').read_text().strip(), 'テスト会話')
+            self.assertNotEqual(run_review(*finish[:-1]).returncode, 0)
+            self.assertIn('田中', transcript.read_text())
             self.assertNotIn('Loaded Haas', second.stderr)
             self.assertIn('田中', transcript.read_text())
             self.assertEqual(json.loads((output/'speakers.json').read_text()), {'田中':[]})

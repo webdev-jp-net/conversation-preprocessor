@@ -303,12 +303,18 @@ def complete(base, draft, dest, work, args):
         from quality import gate, publish
         improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
                 speaker_review=args.speaker_review, local_only=True)
-        code = gate(base, dest, args.reference, local_only=True)
-        if not code:
-            output = work.parent.parent/'output' if args.managed else base/'output'
-            publish(base, dest, output, '簡易版')
-            print(output)
-        return code
+        with tempfile.TemporaryDirectory(dir=work) as temp:
+            checked, summary = dest, None
+            if args.speaker_review:
+                from local_review import review
+                checked = Path(temp)
+                summary = review(dest, checked)
+            code = gate(base, checked, args.reference, local_only=True)
+            if not code:
+                output = work.parent.parent/'output' if args.managed else base/'output'
+                publish(base, checked, output, '簡易版', summary)
+                print(output)
+            return code
     code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex,
                  speaker_review=args.speaker_review)
     if not args.codex:
