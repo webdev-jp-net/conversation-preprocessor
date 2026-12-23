@@ -239,6 +239,28 @@ class QualityTest(unittest.TestCase):
         self.assertNotIn('発話検出の未収録',self.issues())
         self.assertIn('発話検出の未収録',check(self.base,self.draft,self.ref,check_gaps=True))
 
+    def test_confirmed_silence_is_specific_to_recognition_and_interval(self):
+        from quality import confirm_silence, unrecorded_spans
+        log = json.loads((self.base/'processing.json').read_text())
+        log['run_key'] = 'synthetic'
+        save(self.base/'processing.json', log)
+        self.turns[0]['end'] = 3
+        self.write()
+        gaps = unrecorded_spans(self.base, self.turns, log)
+        self.assertTrue(gaps)
+        with self.assertRaises(ValueError):
+            confirm_silence(self.base, self.draft, [(0, 999)])
+        confirm_silence(self.base, self.draft, gaps)
+        self.assertNotIn('発話検出の未収録', check(self.base,self.draft,self.ref,check_gaps=True))
+        self.turns[0]['end'] = 2
+        self.write()
+        self.assertIn('発話検出の未収録', check(self.base,self.draft,self.ref,check_gaps=True))
+        self.turns[0]['end'] = 3
+        self.write()
+        log['run_key'] = 'changed'
+        save(self.base/'processing.json', log)
+        self.assertIn('発話検出の未収録', check(self.base,self.draft,self.ref,check_gaps=True))
+
     def test_verified_overlap(self):
         self.turns.append(dict(self.turns[0],speaker='B',text='はい。',start=3,end=3.5,overlap=True))
         save(self.draft/'speakers.json',{'Kyoko':[1.0],'B':[3.2]})

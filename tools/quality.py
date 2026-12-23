@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from reactions import REACTIONS
-from transcribe import MODELS, cer, has_video, missing, norm, stamp
+from transcribe import MODELS, cer, has_video, missing, norm, stamp, save
 
 
 def rows(path):
@@ -153,6 +153,40 @@ def longest_deletion(source: str, result: str) -> int:
     return previous[-1][2]
 
 
+def unrecorded_spans(base, turns, log):
+    spans = [(s['start'] + log['offset'], s['end'] + log['offset'])
+             for label in ('default', '100ms')
+             for s in json.loads((base/'evidence'/f'vad-{label}.json').read_text())['regions']]
+    return sorted({(a, b) for a, b in missing(spans, [t for t in turns if not t.get('reaction')])
+                   if b-a >= .09999})
+
+
+def confirmed_silence(base, log):
+    path = base/'confirmed-silence.json'
+    if not path.exists() or not log.get('run_key'):
+        return set()
+    data = json.loads(path.read_text())
+    if data.get('run_key') != log['run_key']:
+        return set()
+    return {tuple(span) for span in data['spans']}
+
+
+def confirm_silence(base, draft, times):
+    if draft == base:
+        raise ValueError('確認済みの下書きを指定してください')
+    log = json.loads((base/'processing.json').read_text())
+    if not log.get('run_key'):
+        raise ValueError('一次認識の識別情報がありません')
+    gaps = set(unrecorded_spans(base, rows(draft/'transcript.jsonl'), log))
+    approved = {tuple(span) for span in times}
+    if not approved <= gaps:
+        raise ValueError('確認済み区間は現在検出されている未収録区間を指定してください')
+    save(base/'confirmed-silence.json', {
+        'run_key': log['run_key'],
+        'spans': sorted(confirmed_silence(base, log) | approved),
+    })
+
+
 def check(base: Path, draft: Path, reference=None, *, check_deletions=False, check_gaps=False):
     issues: dict[str, list] = defaultdict(list)
     log = json.loads((base/'processing.json').read_text())
@@ -270,12 +304,9 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             if check_deletions and longest_deletion(prior,text)>=4:
                 issues['区間内の脱落候補'].append(r['id'])
     if check_gaps:
-        spans: list[tuple[float,float]]=[]
-        for label in ['default','100ms']:
-            data=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
-            spans.extend((s['start']+log['offset'],s['end']+log['offset']) for s in data['regions'])
-        for a,b in sorted(set(missing(spans,[t for t in turns if not t.get("reaction")]))):
-            if b-a>=.09999:
+        approved = confirmed_silence(base, log)
+        for a, b in unrecorded_spans(base, turns, log):
+            if (a, b) not in approved:
                 issues['発話検出の未収録'].append(stamp(a))
     if draft!=base and log.get('cer') and not reference:
         issues['検証素材の正解文未指定'].append('--reference')
@@ -461,6 +492,8 @@ def main():
     p.add_argument('--draft',type=Path)
     p.add_argument('--reference',type=Path)
     p.add_argument('--check-gaps',action='store_true',help='発話検出と本文の100ミリ秒以上の空白を確認')
+    p.add_argument('--confirm-silence', type=float, nargs=2, action='append',
+                   metavar=('START', 'END'), help='原音で発言なしと確認した未収録区間を記録（秒）')
     p.add_argument('--check-deletions',action='store_true')
     p.add_argument('--render',action='store_true')
     p.add_argument('--improve',type=Path,help='保留箇所を指定先で再認識し、訂正して再検査する')
@@ -478,7 +511,9 @@ def main():
             p.error('原データとは別の改訂先を指定してください')
         review_notes(draft)
         write_draft(draft, rows(draft/'transcript.jsonl'))
-    code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps)
+    if args.confirm_silence:
+        confirm_silence(base, draft, args.confirm_silence)
+    code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps or bool(args.confirm_silence))
     return code
 
 

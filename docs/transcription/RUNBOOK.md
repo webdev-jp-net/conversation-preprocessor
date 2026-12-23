@@ -103,6 +103,16 @@ uvx mypy --cache-dir runtime/cache/mypy --check-untyped-defs tools/*.py
 
 tests/logs/metal-failure.json は初回の Metal 初期化失敗の記録。実会議の文字誤り率は未計測。
 
+### 発話検出の誤判定を解消する
+
+機械検査で「発話検出の未収録」が出た区間は、原音を確認する。発言があれば本文に反映し、沈黙や雑音などで発言がないと確認した場合は、その区間の開始・終了秒を指定して確認結果を記録する。
+
+```sh
+python3 tools/quality.py "$base" --draft "$draft" --confirm-silence 12.3 12.6 --check-gaps --check-deletions
+```
+
+数値は架空の例。実際に検出された区間と一致する秒を指定する。複数区間はオプションを繰り返す。確認記録は一次認識の `confirmed-silence.json` に保存され、同じ認識結果の同一区間だけが以降の未収録検査から除外される。録画や認識条件を変更した場合や、別の未収録区間が生じた場合は再確認する。
+
 ## 最終通読と画面参照
 
 CODEX_FINAL の発言データを通して読み、前後を読んでも共有画面なしでは対象・比較・操作が分からない発言を抽出する。誤分割や重複を訂正する場合は訂正後の発言番号で照合する。
