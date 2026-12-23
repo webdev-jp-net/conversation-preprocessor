@@ -93,7 +93,7 @@ class TwoPassTest(unittest.TestCase):
                        '--speaker-review']
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
             for option, edition, answers in [
-                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'read':True}, {'summary':'合成音声'}]),
+                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'read':True}, {'summary':'合成音声'}, {'issues':[]}]),
                 ('--codex', '詳細版', [dict(phase='candidate',start=0,reactions=[]),
                      dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
                 data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])
