@@ -195,6 +195,24 @@ class QualityTest(unittest.TestCase):
         merge(data, confirmed, anchors)
         self.assertEqual(len(data), 3)
 
+    def test_reaction_images_use_sparse_scan_and_selected_spans(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from reactions import inspect
+        folder = self.base.parent
+        candidate = dict(start=.5, end=1, speaker='Kyoko', text='（笑）')
+        replies = [dict(phase='candidate',start=0,preview=[[.5,1.5]]),
+                   dict(phase='candidate',start=0,reactions=[candidate])]
+        with patch('reactions.playback', return_value=b'audio'), \
+                patch('reactions.reaction_frames', return_value=[{'at': .5, 'path': 'image.jpg'}]) as frames, \
+                patch('sys.stdin', StringIO('\n'.join(map(json.dumps,replies)))):
+            inspect(self.base, {'offset':0}, folder, [], 0, 6, 'candidate')
+            self.assertEqual(frames.call_args_list[0].args[2:4], ([(0,6)],1))
+            self.assertEqual(frames.call_args_list[1].args[2:4], ([(.5,1.5)],4))
+            with patch('sys.stdin', StringIO(json.dumps(dict(phase='confirm',start=0,reactions=[candidate])))):
+                inspect(self.base, {'offset':0}, folder, [], 0, 6, 'confirm', [candidate])
+            self.assertEqual(frames.call_args.args[2:4], ([(0,2)],4))
+
     def test_screen_timing(self):
         self.turns[0]['screens'] = [{'at': .5}, {'at': 1}, {'at': 5.822}]
         md, _ = render(self.turns)

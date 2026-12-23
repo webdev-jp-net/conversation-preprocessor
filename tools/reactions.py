@@ -7,7 +7,7 @@ from pathlib import Path
 
 from drive_media import media
 from relisten import playback
-from transcribe import save, has_video
+from transcribe import save, has_video, union
 
 REACTIONS = ('（笑）', '（爆笑）', '（うなずき）', '（驚き）', '（難色）')
 WINDOW_SECONDS = 20
@@ -40,29 +40,46 @@ def collect(base, info, work, folder, turns, *, confirm=False):
     return [reaction for items in state['confirmed'].values() for reaction in items]
 
 
+def reaction_frames(info, folder, spans, fps, first=0):
+    """Extract only the requested spans, retaining their playback timestamps."""
+    result: list[dict] = []
+    for start, end in spans:
+        if end <= start:
+            continue
+        prefix = folder/f'reaction-{first+len(result):04d}'
+        command = ['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(start), '-i',
+                   media(info['source'])]
+        if end-start >= 1/fps:
+            subprocess.run(command + ['-t', str(end-start), '-vf',
+                           f'fps={fps}:start_time=0,scale=960:-2,format=yuvj420p',
+                           '-start_number', '0', str(prefix)+'-%03d.jpg'], check=True)
+        frames = sorted(folder.glob(prefix.name+'-*.jpg'))
+        if not frames:
+            frame = Path(str(prefix)+'-000.jpg')
+            subprocess.run(command+['-frames:v', '1', '-vf', 'scale=960:-2,format=yuvj420p',
+                                    str(frame)], check=True)
+            frames = [frame] if frame.is_file() else []
+        result.extend({'at': round(start+i/fps, 6), 'path': str(path)}
+                      for i, path in enumerate(frames) if start+i/fps < end)
+    return result
+
+
 def inspect(base, info, folder, turns, a, b, phase, candidates=None):
     sound = folder / 'reaction.wav'
     sound.write_bytes(playback(base, [(a, b)]))
-    frames: list[Path] = []
-    if has_video(base):
+    video = has_video(base)
+    frames: list[dict] = []
+    if video:
         for path in folder.glob('reaction-*.jpg'):
             path.unlink()
-        # A sequence is necessary to distinguish a nod from a still head pose.
-        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(a), '-i',
-                        media(info['source']), '-t', str(b-a), '-vf', 'fps=4:start_time=0',
-                        '-start_number', '0', str(folder/'reaction-%03d.jpg')], check=True)
-        frames = sorted(folder.glob('reaction-*.jpg'))
-        if not frames:
-            frame = folder/'reaction-000.jpg'
-            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(a), '-i',
-                            media(info['source']), '-frames:v', '1', str(frame)], check=True)
-            frames = [frame] if frame.is_file() else []
-        if not frames:
+        spans = [(a, b)] if phase == 'candidate' else union(
+            (max(a, t['start']-1), min(b, t['end']+1)) for t in candidates or [])
+        frames = reaction_frames(info, folder, spans, 1 if phase == 'candidate' else 4)
+        if not frames and b-a >= .25:
             raise RuntimeError('反応確認用の映像がありません')
     labels = REACTIONS if frames else tuple(r for r in REACTIONS if r != '（うなずき）')
     packet = dict(phase=phase, start=a, end=b, audio=str(sound), audio_start=max(a, info['offset']),
-                  frames=[{'at': a+i/4, 'path': str(path)} for i, path in enumerate(frames)],
-                  labels=labels, candidates=candidates or [],
+                  frames=frames, labels=labels, candidates=candidates or [],
                   turns=[t for t in turns if t['start'] < b and t['end'] > a])
     while True:
         print('CODEX_REACTIONS '+json.dumps(packet, ensure_ascii=False), flush=True)
@@ -71,6 +88,17 @@ def inspect(base, info, folder, turns, a, b, phase, candidates=None):
             raise RuntimeError('反応の照合が中断されました')
         reply = json.loads(line)
         if reply.get('phase') != phase or reply.get('start') != a:
+            continue
+        if 'preview' in reply:
+            spans = reply['preview']
+            if (not video or not isinstance(spans, list) or not spans
+                    or any(not isinstance(span, list) or len(span)!=2
+                           or not all(type(x) in (int,float) for x in span)
+                           or not a <= span[0] < span[1] <= b for span in spans)):
+                raise ValueError('映像の追加確認には今回の区間内の開始・終了秒を指定してください')
+            extra = reaction_frames(info, folder, union(spans), 4, len(frames))
+            frames.extend(extra)
+            packet['frames'] = sorted(extra, key=lambda frame: frame['at'])
             continue
         result = reply.get('reactions')
         if not isinstance(result, list):
