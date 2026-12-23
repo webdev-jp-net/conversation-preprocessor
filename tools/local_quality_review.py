@@ -8,7 +8,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from local_review import show, update
-from quality import gate, install_release, rows, write_draft
+from quality import gate, install_release, review_notes, rows, validate_notes, write_draft
 from review_pages import pages
 from series_dictionary import read_dictionary
 
@@ -29,7 +29,7 @@ REVIEW_STEPS = (
 
 def show_plan():
     print('QUALITY_PLAN', flush=True)
-    for step in (*REVIEW_STEPS, '再査読・機械検査', '成果報告前の確認', '成果物の更新'):
+    for step in (*REVIEW_STEPS, '申し送りの消し忘れ確認', '再査読・機械検査', '成果報告前の確認', '成果物の更新'):
         print(f'- [ ] {step}', flush=True)
 
 
@@ -262,17 +262,36 @@ def decide_candidates(turns, findings, rejected=None):
             continue
         send('QUALITY_DECISION', item)
         send('QUALITY_CONTEXT', context(proposed, item))
+        send('QUALITY_NOTES', {n: proposed[n-1]['notes'] for n in item['lines']
+                               if proposed[n-1].get('notes')})
+        print('原音なしでは判断できない箇所は notes に対象行ごとの申し送りを記録。'
+              'category は「話者」「区切り」「本文・辞書」のいずれか、detail は確認内容、excerpt は任意の該当語句。'
+              f'例: {{"id":{item["id"]},"adopt":false,"notes":{{"{item["lines"][0]}":'
+              f'[{{"category":"{item["category"]}","detail":"原音で確認する内容"}}]}}}}。'
+              '既存の未解決事項も一覧に残してください。', flush=True)
         while True:
             try:
                 reply = json.loads(input())
-                if (not isinstance(reply, dict) or reply.keys() != {'id', 'adopt'}
+                if (not isinstance(reply, dict) or not {'id', 'adopt'} <= reply.keys()
+                        or reply.keys() - {'id', 'adopt', 'notes'}
                         or reply['id'] != item['id'] or type(reply['adopt']) is not bool):
                     raise ValueError('対象IDと採否を指定してください')
+                notes = reply.get('notes', {})
+                if not isinstance(notes, dict) or not notes.keys() <= {str(n) for n in item['lines']}:
+                    raise ValueError('申し送りは対象行ごとに指定してください')
+                for entries in notes.values():
+                    validate_notes(entries)
                 if reply['adopt']:
                     proposed = apply_candidate(proposed, item, item['candidate'])
                     rejected.pop(key, None)
                 else:
                     rejected[key] = item['candidate']
+                for line, entries in notes.items():
+                    turn = proposed[int(line)-1]
+                    if entries:
+                        turn['notes'] = entries
+                    else:
+                        turn.pop('notes', None)
                 decisions.append(reply)
                 send('QUALITY_DECIDED', reply)
                 break
@@ -333,6 +352,8 @@ def review(draft, *, trigger=()):
 def before_report(base, draft, reference=None, *, always=False):
     """The report gate invokes the same routine for reported or machine failures."""
     previous = set()
+    if not always:
+        review_notes(draft)
     code = gate(base, draft, reference, local_only=True)
     issues = [] if always else report_issues()
     if always or code or issues:
@@ -347,9 +368,11 @@ def before_report(base, draft, reference=None, *, always=False):
             trigger = [*issues, *(['機械検査不合格'] if code else [])]
             if not review(draft, trigger=trigger):
                 return 2
+            review_notes(draft)
             code = gate(base, draft, reference, local_only=True)
             issues = report_issues()
             if not code and not issues:
+                completed('申し送りの消し忘れ確認')
                 completed('再査読・機械検査')
                 completed('成果報告前の確認')
                 break

@@ -9,7 +9,7 @@ from drive_media import media
 
 from supplement import compare
 from improve import targets, write_draft
-from quality import gate, publish as install_output, install_tree, check, rows, screen_path, screen_note
+from quality import gate, publish as install_output, install_tree, check, rows, review_notes, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
 from reactions import REACTIONS, collect, merge
 from transcribe import AUDIO_JOIN, save, union, has_video
@@ -239,6 +239,10 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
     info['audio_only'] = not has_video(base)
     turns=rows(draft/'transcript.jsonl')
     anchors=json.loads((draft/'speakers.json').read_text())
+    previous = work.parent/'output'
+    handoff = []
+    if (previous/'transcript.jsonl').is_file():
+        handoff = [t for t in rows(previous/'transcript.jsonl') if t.get('notes')]
 
     def checkpoint():
         with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -276,6 +280,7 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
     pending = {n for n in pending if not turns[n-1].get("reaction")}
     issues = {**issues, "聞き直し": sorted(pending)}
     intervals=[(turns[n-1]['start'],turns[n-1]['end']) for n in sorted(pending)]
+    intervals.extend((t['start'], t['end']) for t in handoff)
     save(queue,intervals)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         for a,b in windows(info['duration'],intervals):
@@ -296,7 +301,22 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
         if (len(turns), len(anchors)) != before:
             draft=checkpoint()
     with tempfile.TemporaryDirectory(dir=work) as tmp:
+        for old in handoff:
+            speech = [t for t in turns if not t.get('reaction')]
+            if not speech:
+                raise ValueError('申し送りに対応する発話がありません')
+            turn = max(speech, key=lambda t: (
+                min(old['end'], t['end']) - max(old['start'], t['start']),
+                -abs(old['start'] - t['start'])))
+            notes = list(turn.get('notes', []))
+            for note in old['notes']:
+                if note not in notes:
+                    notes.append(note)
+            turn['notes'] = notes
+        if handoff:
+            draft = checkpoint()
         reviewed = final_review(draft, turns, info, Path(tmp))
+        review_notes(reviewed)
         return publish(base, reviewed, work, summary, reference, draft)
 
 

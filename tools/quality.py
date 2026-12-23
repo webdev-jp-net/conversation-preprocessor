@@ -19,6 +19,60 @@ def rows(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+NOTE_CATEGORIES = ('話者', '区切り', '本文・辞書')
+
+
+def validate_notes(notes):
+    """Validate optional per-turn handoff notes for original-media review."""
+    if not isinstance(notes, list):
+        raise ValueError('申し送りは配列で指定してください')
+    for note in notes:
+        if (not isinstance(note, dict) or not {'category', 'detail'} <= note.keys()
+                or note.keys() - {'category', 'detail', 'excerpt'}
+                or note['category'] not in NOTE_CATEGORIES
+                or not all(isinstance(value, str) and value.strip() for value in note.values())):
+            raise ValueError('申し送りには観点・確認内容と、必要に応じて該当語句を指定してください')
+
+
+def review_notes(draft):
+    """Require a decision for every remaining note against the current transcript."""
+    turns = rows(draft/'transcript.jsonl')
+    pending = {str(n): turn for n, turn in enumerate(turns, 1) if turn.get('notes')}
+    if not pending:
+        print('NOTES_CHECK OK（該当なし）', flush=True)
+        return False
+    updates = {}
+    for number, turn in pending.items():
+        validate_notes(turn['notes'])
+        print('NOTES_CHECK', json.dumps({'line': number, **turn}, ensure_ascii=False), flush=True)
+        print('現在の本文・話者・区切りと照合し、解消済みは除き、未解決は保持または更新してください。'
+              '応答例: ' + json.dumps({'line': number, 'notes': []}, ensure_ascii=False), flush=True)
+        while True:
+            try:
+                reply = json.loads(input())
+                if (not isinstance(reply, dict) or reply.keys() != {'line', 'notes'}
+                        or reply['line'] != number):
+                    raise ValueError('表示された行番号と確認後の申し送り一覧を指定してください')
+                validate_notes(reply['notes'])
+                updates[number] = reply['notes']
+                break
+            except ValueError as exc:
+                print('NOTES_CHECK 再送', exc, flush=True)
+    changed = False
+    for number, notes in updates.items():
+        turn = pending[number]
+        if notes != turn['notes']:
+            changed = True
+            if notes:
+                turn['notes'] = notes
+            else:
+                turn.pop('notes')
+    if changed:
+        write_draft(draft, turns)
+    print('NOTES_CHECK OK', flush=True)
+    return changed
+
+
 def screen_path(screen):
     at = screen['at']
     if type(at) not in (float, int) or not math.isfinite(at) or at < 0:
@@ -153,6 +207,10 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                     issues['同時刻の話者矛盾'].append(x)
                 owners[x]=name
     for n,t in enumerate(turns,1):
+        try:
+            validate_notes(t.get('notes', []))
+        except ValueError:
+            issues['申し送りの書式不正'].append(n)
         a,b = t['start'],t['end']
         reaction = t.get('reaction') is True
         simultaneous = (previous_speech is not None and t.get('overlap') is True
@@ -324,6 +382,8 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
 
 
 def write_draft(dest, turns):
+    for turn in turns:
+        validate_notes(turn.get('notes', []))
     md,srt=render(turns)
     (dest/'transcript.jsonl').write_text(''.join(json.dumps(t,ensure_ascii=False)+'\n' for t in turns))
     (dest/'transcript.md').write_text(md)
@@ -416,9 +476,8 @@ def main():
     if args.render:
         if draft==base:
             p.error('原データとは別の改訂先を指定してください')
-        md,srt=render(rows(draft/'transcript.jsonl'))
-        (draft/'transcript.md').write_text(md)
-        (draft/'transcript.srt').write_text(srt)
+        review_notes(draft)
+        write_draft(draft, rows(draft/'transcript.jsonl'))
     code=gate(base,draft,args.reference,check_deletions=args.check_deletions,check_gaps=args.check_gaps)
     return code
 

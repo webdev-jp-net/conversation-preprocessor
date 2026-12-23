@@ -338,7 +338,7 @@ def complete(base, draft, dest, work, args):
                 from local_review import review
                 checked = Path(temp)
                 summary = review(dest, checked, supplement, check=checklist.check)
-                checklist.require('成果物の機械検査')
+                checklist.require('申し送りの消し忘れ確認')
             if checklist:
                 from local_quality_review import before_report
                 code = before_report(base, checked, args.reference)
@@ -346,6 +346,7 @@ def complete(base, draft, dest, work, args):
                 code = gate(base, checked, args.reference, local_only=True)
             if not code:
                 if checklist:
+                    checklist.check('申し送りの消し忘れ確認')
                     checklist.check('成果物の機械検査')
                     checklist.require('成果物の出力')
                 publish(base, checked, output, '簡易版', summary)

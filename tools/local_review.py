@@ -2,7 +2,7 @@
 import json
 from review_pages import pages
 
-from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary
+from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary, validate_notes
 from transcribe import norm
 from supplement import compare
 
@@ -29,7 +29,7 @@ def update(turns, reply, end, phase):
     required = {'LOCAL_BOUNDARIES': {'join','break'}, 'LOCAL_TEXT': {'corrections'},
                 'LOCAL_SUMMARY_READ': {'read'}}[phase]
     if not isinstance(reply,dict) or not required <= reply.keys() <= required | {
-            'lines','join','break','corrections'}:
+            'lines','join','break','corrections','notes'}:
         raise ValueError('応答の項目を確認してください')
     if phase == 'LOCAL_SUMMARY_READ' and reply['read'] is not True:
         raise ValueError('表示範囲を通読して read: true を送ってください')
@@ -51,6 +51,20 @@ def update(turns, reply, end, phase):
                 t['speaker'] = t['speaker_hint'] = value.strip()
             else:
                 t['text'] = value.strip()
+
+    notes = reply.get('notes', {})
+    if not isinstance(notes, dict):
+        raise ValueError('申し送りは行番号ごとに指定してください')
+    for key, value in notes.items():
+        if not key.isdecimal() or not 1 <= int(key) <= end or str(int(key)) != key:
+            raise ValueError('表示済みの元の行番号を指定してください')
+        validate_notes(value)
+        i = int(key)-1
+        t = proposed.setdefault(i, turns[i].copy())
+        if value:
+            t['notes'] = value
+        else:
+            t.pop('notes', None)
 
     def eligible(i):
         return can_join(proposed.get(i-1,turns[i-1]),proposed.get(i,turns[i]))
@@ -135,6 +149,9 @@ def review(draft, stage, supplement=None, *, check=None):
             text = ''.join(parts.values())
             span = str(keys[0]) if len(keys)==1 else f'{keys[0]}-{keys[-1]}'
             item = dict(line=span,speaker=first['speaker'],text=text)
+            handoff = {str(n): turns[n-1]['notes'] for n in keys if turns[n-1].get('notes')}
+            if handoff:
+                item['notes'] = handoff
             if phase == 'LOCAL_TEXT':
                 if len(keys)>1:
                     item['parts'] = parts
@@ -149,6 +166,10 @@ def review(draft, stage, supplement=None, *, check=None):
         items = [display(keys) for keys in groups]
         for start,end in pages(items):
             show(phase,items,start,end)
+            if phase == 'LOCAL_TEXT':
+                print('原音なしでは判断できない箇所は notes に行番号ごとの申し送りを記録。'
+                      '例: {"corrections":{},"notes":{"35":[{"category":"本文・辞書",'
+                      '"detail":"原音で語句を確認する"}]}}', flush=True)
             ask(phase,turns,groups[end-1][-1])
             if end < len(groups):
                 # Only the last displayed block and the following boundary can
