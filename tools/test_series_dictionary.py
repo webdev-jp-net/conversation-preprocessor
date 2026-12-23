@@ -92,3 +92,7 @@ class SeriesDictionaryTest(unittest.TestCase):
             self.assertIn('DICTIONARY_MATCH_HINTS', output.getvalue())
             self.assertIn('["Sample SDK", "サンプルエスディケー", "さんぷるえすでぃけー"]', output.getvalue())
             self.assertEqual(path.read_text(encoding='utf-8'), self.header + self.valid)
+
+
+if __name__=='__main__':
+    unittest.main()

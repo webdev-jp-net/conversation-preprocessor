@@ -64,3 +64,7 @@ class ReviewPagesTest(unittest.TestCase):
         self.turns[0]['speaker']='乙'
         update(self.turns,{'corrections':{},'lines':{'1':'甲'},'join':[2]},4,'LOCAL_TEXT')
         self.assertTrue(self.turns[1]['join_previous'])
+
+
+if __name__=='__main__':
+    unittest.main()

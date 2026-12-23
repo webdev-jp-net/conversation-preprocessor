@@ -94,3 +94,7 @@ class MaterialTest(unittest.TestCase):
         listen.assert_called_once()
         self.assertEqual(listen.call_args.args[4]['聞き直し'],[2])
         self.assertEqual(rows(self.draft/'transcript.jsonl'),self.turns)
+
+
+if __name__=='__main__':
+    unittest.main()

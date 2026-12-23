@@ -44,3 +44,7 @@ class AudioGroupTest(unittest.TestCase):
             for a,b,n in parts:
                 with wave.open(str(root/'evidence'/f'{n:05}'/'clean.wav')) as w:
                     self.assertEqual(w.getnframes(),(b-a)*16000)
+
+
+if __name__=='__main__':
+    unittest.main()
