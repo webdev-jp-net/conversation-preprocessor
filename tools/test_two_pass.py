@@ -21,17 +21,17 @@ class TwoPassTest(unittest.TestCase):
             stage.mkdir()
             turns = [dict(start=i, end=i+1, speaker=name, text=text)
                      for i, (name, text) in enumerate([
-                         ('甲','技'), ('甲','術'), ('乙','下取り2回'), ('乙','はい。')])]
+                         ('甲','技'), ('甲','術'), ('乙','ご認識'), ('乙','はい。')])]
             write_draft(draft, turns)
             (draft/'speakers.json').write_text('{}')
             answers = [{'join':[3], 'break':[]}, {'join':[], 'break':[4]},
-                       {'corrections':{'3':''}}, {'corrections':{'3':'下塗り2回'}},
-                       {'read':True}, {'summary':'塗装の話'}]
+                       {'corrections':{'3':''}}, {'corrections':{'3':'誤認識'}},
+                       {'read':True}, {'summary':'認識結果の確認'}]
             with patch('builtins.input', side_effect=map(json.dumps, answers)):
-                self.assertEqual(review(draft, stage), '塗装の話')
+                self.assertEqual(review(draft, stage), '認識結果の確認')
             self.assertEqual(rows(draft/'transcript.jsonl'), turns)
             turns[1]['join_previous'] = True
-            turns[2]['text'] = '下塗り2回'
+            turns[2]['text'] = '誤認識'
             self.assertEqual(rows(stage/'transcript.jsonl'), turns)
             for ext in ('md', 'srt'):
                 self.assertIn('技術', (stage/f'transcript.{ext}').read_text())
