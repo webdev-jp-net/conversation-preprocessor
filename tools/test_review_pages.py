@@ -37,13 +37,16 @@ class ReviewPagesTest(unittest.TestCase):
         (self.root/'speakers.json').write_text('{"甲":[0.5,2.5]}')
         replies: list[dict] = [{'join':[],'break':[]}]*3 + [{'join':[2],'break':[]}]
         replies += [{'corrections':{}}]*3
-        replies += [{'summary':'途中'}]*2 + [{'lookup':[1]},dict(summary='変更後',lines={'1':'乙'},
-                                                            corrections={'1':'効いてる。'})]
+        replies += [{'read':True}]*2 + [{'lookup':[1]},dict(read=True,lines={'1':'乙'},
+                                                       corrections={'1':'効いてる。'})]
+        replies += [{'summary':'あ'*201}, {'summary':'変更後'}]
         with patch('local_review.pages', lambda items: pages(items,1)), \
                 patch('builtins.input',side_effect=map(json.dumps,replies)), \
                 patch('sys.stdout',io.StringIO()) as output:
             self.assertEqual(review(self.root,stage),'変更後')
         self.assertIn('LOOKUP',output.getvalue())
+        self.assertIn('現在201文字',output.getvalue())
+        self.assertIn('LOCAL_SUMMARY_CHECK OK',output.getvalue())
         result = rows(stage/'transcript.jsonl')
         self.assertEqual(result[0]['text'],'効いてる。')
         self.assertEqual(result[0]['speaker'],'乙')

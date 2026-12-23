@@ -26,7 +26,7 @@ class TwoPassTest(unittest.TestCase):
             (draft/'speakers.json').write_text('{}')
             answers = [{'join':[3], 'break':[]}, {'join':[], 'break':[4]},
                        {'corrections':{'3':''}}, {'corrections':{'3':'下塗り2回'}},
-                       {'summary':'塗装の話'}]
+                       {'read':True}, {'summary':'塗装の話'}]
             with patch('builtins.input', side_effect=map(json.dumps, answers)):
                 self.assertEqual(review(draft, stage), '塗装の話')
             self.assertEqual(rows(draft/'transcript.jsonl'), turns)
@@ -52,13 +52,13 @@ class TwoPassTest(unittest.TestCase):
             answers = [{'join':[], 'break':[]} for _ in turns] + [
                 {'corrections':{'2':'先回り'}}, {'corrections':{}},
                 {'corrections':{'1':'そうですね。','2':'お見'}},
-                {'summary':'前半の話'}, {'summary':'会話全体'}]
+                {'read':True}, {'read':True}, {'summary':'会話全体'}]
             output = io.StringIO()
             with patch('local_review.pages', lambda items: pages(items, 1)), \
                     patch('sys.stdout', output), patch('builtins.input', side_effect=map(json.dumps, answers)):
                 self.assertEqual(review(draft, stage), '会話全体')
             self.assertIn('"check_boundary": true', output.getvalue())
-            self.assertIn('ここまでの要約', output.getvalue())
+            self.assertIn('LOCAL_SUMMARY_CHECK OK', output.getvalue())
             self.assertIn('お見合いですね。', output.getvalue())
             self.assertEqual([t['text'] for t in rows(stage/'transcript.jsonl')],
                              ['そうですね。','お見','合いですね。'])
@@ -93,7 +93,7 @@ class TwoPassTest(unittest.TestCase):
                        '--speaker-review']
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
             for option, edition, answers in [
-                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'summary':'合成音声'}]),
+                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'read':True}, {'summary':'合成音声'}]),
                 ('--codex', '詳細版', [dict(phase='candidate',start=0,reactions=[]),
                      dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
                 data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])

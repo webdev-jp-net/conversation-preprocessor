@@ -2,7 +2,7 @@
 import json
 from review_pages import pages
 
-from quality import UNKNOWN_SOUND, rows, write_draft
+from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary
 from transcribe import norm
 from supplement import compare
 
@@ -27,12 +27,12 @@ def show(phase, items, start, end):
 def update(turns, reply, end, phase):
     """Validate the complete reply before changing any already displayed line."""
     required = {'LOCAL_BOUNDARIES': {'join','break'}, 'LOCAL_TEXT': {'corrections'},
-                'LOCAL_SUMMARY': {'summary'}}[phase]
+                'LOCAL_SUMMARY_READ': {'read'}}[phase]
     if not isinstance(reply,dict) or not required <= reply.keys() <= required | {
             'lines','join','break','corrections'}:
         raise ValueError('応答の項目を確認してください')
-    if phase == 'LOCAL_SUMMARY' and (not isinstance(reply['summary'],str) or not reply['summary'].strip()):
-        raise ValueError('ここまでの要約が必要です')
+    if phase == 'LOCAL_SUMMARY_READ' and reply['read'] is not True:
+        raise ValueError('表示範囲を通読して read: true を送ってください')
     proposed: dict[int,dict] = {}
     for field in ('lines','corrections'):
         changes = reply.get(field,{})
@@ -122,8 +122,7 @@ def review(draft, stage, supplement=None):
                 items[i] = boundary(i+1,turns[i])
 
     hints = compare(supplement,turns,stage)
-    summary = ''
-    for phase in ('LOCAL_TEXT','LOCAL_SUMMARY'):
+    for phase in ('LOCAL_TEXT','LOCAL_SUMMARY_READ'):
         groups = blocks(turns)
         def display(keys):
             first = turns[keys[0]-1]
@@ -145,18 +144,26 @@ def review(draft, stage, supplement=None):
 
         items = [display(keys) for keys in groups]
         for start,end in pages(items):
-            if summary:
-                print('ここまでの要約',json.dumps(summary,ensure_ascii=False))
             show(phase,items,start,end)
-            reply = ask(phase,turns,groups[end-1][-1])
-            if phase == 'LOCAL_SUMMARY':
-                summary = reply['summary'].strip()
+            ask(phase,turns,groups[end-1][-1])
             if end < len(groups):
                 # Only the last displayed block and the following boundary can
                 # affect the next page's context. Keep original line IDs stable.
                 last = groups[end-1][-1]
                 items[end-1] = display(blocks(turns[:last])[-1])
                 items[end] = display(groups[end])
+
+    print('LOCAL_SUMMARY 全範囲の通読チェック完了。会議全体を200文字以内で要約してください。', flush=True)
+    while True:
+        try:
+            reply = json.loads(input())
+            if not isinstance(reply, dict) or reply.keys() != {'summary'}:
+                raise ValueError('会議全体の要約だけを送ってください')
+            summary = validate_summary(reply['summary'])
+            print(f'LOCAL_SUMMARY_CHECK OK ({len(summary)}/200文字)', flush=True)
+            break
+        except ValueError as exc:
+            print('LOCAL_SUMMARY 再送してください', str(exc), flush=True)
 
     for t in turns:
         if t.get('speaker_hint'):

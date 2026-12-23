@@ -349,7 +349,18 @@ def publication_turns(turns, windows):
     return result
 
 
+def validate_summary(summary):
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError('会議全体の要約が必要です')
+    summary = " ".join(summary.split())
+    if len(summary) > 200:
+        raise ValueError(f'要約は200文字以内です（現在{len(summary)}文字）')
+    return summary
+
+
 def publish(base, draft, dest, edition, summary=None):
+    if summary is not None and edition == '簡易版':
+        summary = validate_summary(summary)
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
         raise ValueError('入力データを含む出力先は置き換えられません')
     dest.parent.mkdir(parents=True,exist_ok=True)
