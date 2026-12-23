@@ -313,7 +313,8 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
                 if note not in notes:
                     notes.append(note)
             turn['notes'] = notes
-        if handoff:
+        if handoff or draft == previous:
+            # The published folder cannot be the source of its own replacement.
             draft = checkpoint()
         reviewed = final_review(draft, turns, info, Path(tmp))
         review_notes(reviewed)

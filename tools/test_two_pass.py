@@ -158,7 +158,8 @@ class TwoPassTest(unittest.TestCase):
             def run_review(*answers):
                 data = ''.join(json.dumps(answer)+'\n' for answer in answers)
                 return subprocess.run(command, input=data, capture_output=True, text=True)
-            finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}), dict(summary='テスト会話')]
+            finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}), dict(read=True),
+                      dict(summary='テスト会話'), dict(issues=[])]
             first = run_review(*finish)
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'

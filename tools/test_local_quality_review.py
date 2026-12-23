@@ -71,7 +71,7 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertEqual(proposed[1]['speaker'],'乙')
 
     def test_machine_failure_starts_review_even_without_report_issues(self):
-        replies = [
+        replies: list[dict[str, object]] = [
             {'issues':[]},
             {'lines':[]}, {'lines':[]}, {'lines':[]},
             {'issues':[]},
@@ -82,7 +82,7 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertNotIn('LOCAL_REPORT_READY',output)
 
     def test_standalone_starts_with_scan_even_if_no_report_issue(self):
-        replies = [
+        replies: list[dict[str, object]] = [
             {'lines':[]}, {'lines':[]}, {'lines':[]},
             {'issues':[]},
         ]
@@ -131,7 +131,7 @@ class LocalQualityReviewTest(unittest.TestCase):
 
     def test_rejected_candidate_is_reused_only_with_identical_context(self):
         turns = [dict(self.turns[0]), dict(start=1,end=2,speaker='乙',text='確認します。')]
-        cache = {}
+        cache: dict = {}
         def item():
             return dict(id=1,category='本文・辞書',lines=[1],candidate=None)
 
@@ -227,3 +227,7 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertIn('QUALITY_SCAN 再送',output.getvalue())
         self.assertEqual([(item['category'],item['lines']) for item in findings],
                          [('話者',[1]),('本文・辞書',[2])])
+
+
+if __name__=='__main__':
+    unittest.main()
