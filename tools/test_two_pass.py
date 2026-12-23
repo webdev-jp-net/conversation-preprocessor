@@ -102,6 +102,12 @@ class TwoPassTest(unittest.TestCase):
                 self.assertIn('AUDIO_ONLY',result.stdout)
                 self.assertEqual((root/'output/edition.txt').read_text().strip(),edition)
                 self.assertFalse((root/'output/screens').exists())
+                if option == '--local-only':
+                    from local_checklist import STEPS
+                    checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
+                               for line in result.stdout.splitlines()
+                               if line.startswith('LOCAL_CHECKLIST - [x] ')]
+                    self.assertEqual(checked, [*STEPS[:-1], '出力先からの本文参照確認'])
                 if option == '--codex':
                     packets = {line.split(' ',1)[0]:json.loads(line.split(' ',1)[1])
                                for line in result.stdout.splitlines()

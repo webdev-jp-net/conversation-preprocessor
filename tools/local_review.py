@@ -99,7 +99,7 @@ def blocks(turns):
     return groups
 
 
-def review(draft, stage, supplement=None):
+def review(draft, stage, supplement=None, *, check=None):
     turns = rows(draft/'transcript.jsonl')
     anchors = json.loads((draft/'speakers.json').read_text())
     for left,right in zip(turns,turns[1:]):
@@ -120,6 +120,10 @@ def review(draft, stage, supplement=None):
         if end < len(items):
             for i in (end-1,end):
                 items[i] = boundary(i+1,turns[i])
+
+    if check:
+        check('発言の区切りのための全文通読')
+        check('発言の区切りの修正反映')
 
     hints = compare(supplement,turns,stage)
     for phase in ('LOCAL_TEXT','LOCAL_SUMMARY_READ'):
@@ -153,6 +157,13 @@ def review(draft, stage, supplement=None):
                 items[end-1] = display(blocks(turns[:last])[-1])
                 items[end] = display(groups[end])
 
+        if check:
+            if phase == 'LOCAL_TEXT':
+                check('誤認識訂正のための全文通読')
+                check('誤認識の訂正反映')
+            else:
+                check('要約作成のための全文通読')
+
     print('LOCAL_SUMMARY 全範囲の通読チェック完了。会議全体を200文字以内で要約してください。', flush=True)
     while True:
         try:
@@ -176,4 +187,6 @@ def review(draft, stage, supplement=None):
             del anchors[name]
     (stage/'speakers.json').write_text(json.dumps(anchors,ensure_ascii=False)+'\n')
     write_draft(stage,turns)
+    if check:
+        check('会議全体の要約作成（200文字以内）')
     return summary

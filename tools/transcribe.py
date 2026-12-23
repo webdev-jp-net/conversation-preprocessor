@@ -316,19 +316,43 @@ def complete(base, draft, dest, work, args):
         print('AUDIO_ONLY', flush=True)
     if args.local_only:
         from quality import gate, publish
+        output = work.parent.parent/'output' if args.managed else base/'output'
+        checklist = None
+        if args.speaker_review:
+            from local_checklist import Checklist
+            catalog = output.is_relative_to(ROOT/'recordings') and len(output.relative_to(ROOT/'recordings').parts) == 3
+            checklist = Checklist(catalog=catalog)
+            checklist.check('一次音声認識')
         improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
                 speaker_review=args.speaker_review, local_only=True)
+        if checklist:
+            checklist.check('話者判定のための全文通読')
+            checklist.check('話者判定結果の反映')
         with tempfile.TemporaryDirectory(dir=work) as temp:
             checked, summary = dest, None
-            if args.speaker_review:
+            if checklist:
                 from local_review import review
                 checked = Path(temp)
-                summary = review(dest, checked, supplement)
+                summary = review(dest, checked, supplement, check=checklist.check)
+                checklist.require('成果物の機械検査')
             code = gate(base, checked, args.reference, local_only=True)
             if not code:
-                output = work.parent.parent/'output' if args.managed else base/'output'
+                if checklist:
+                    checklist.check('成果物の機械検査')
+                    checklist.require('成果物の出力')
                 publish(base, checked, output, '簡易版', summary)
                 print(output)
+                if checklist:
+                    checklist.check('成果物の出力')
+                    if catalog:
+                        import csv
+                        import sys
+                        listing = subprocess.check_output([sys.executable, ROOT/'catalog/list_recordings.py'], text=True)
+                        paths = {row['成果物'] for row in csv.DictReader(listing.splitlines(), delimiter='\t')}
+                        if output.relative_to(ROOT).as_posix() not in paths:
+                            raise RuntimeError('台帳から成果物を参照できません')
+                    (output/'transcript.md').read_text(encoding='utf-8')
+                    checklist.check(checklist.steps[-1])
             return code
     code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex,
                  speaker_review=args.speaker_review)
