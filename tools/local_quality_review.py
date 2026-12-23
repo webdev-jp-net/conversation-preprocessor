@@ -142,14 +142,14 @@ def collect(turns):
             if batch:
                 send('QUALITY_SCAN_BATCH_RESULT', {'accepted': accepted, 'pending': list(pending)})
 
-    findings = []
+    findings: list[dict] = []
     for key in order:
         for item in received[key]:
             if item not in findings:
                 findings.append(item)
-    for n, item in enumerate(findings, 1):
-        item['id'] = n
-        item['candidate'] = None
+    for n, finding in enumerate(findings, 1):
+        finding['id'] = n
+        finding['candidate'] = None
     send('QUALITY_DISCREPANCIES', findings)
     return findings
 
@@ -310,7 +310,7 @@ def review(draft, *, trigger=()):
     """Repeat full scans until no fixable findings remain; keep failures explicit."""
     turns = rows(draft/'transcript.jsonl')
     seen = set()
-    rejected = {}
+    rejected: dict = {}
     send('QUALITY_REVIEW_START', list(trigger))
     while True:
         state = signature(turns)

@@ -19,7 +19,7 @@ STEPS = (
 
 class Checklist:
     def __init__(self, *, catalog=True, dictionary=False):
-        self.steps = STEPS if catalog else (*STEPS[:-1], '出力先からの本文参照確認')
+        self.steps: tuple[str, ...] = STEPS if catalog else (*STEPS[:-1], '出力先からの本文参照確認')
         if dictionary:
             self.steps = (self.steps[0], 'シリーズ辞書の全文参照', *self.steps[1:-1],
                           'シリーズ辞書の追加・訂正の確認と反映', self.steps[-1])

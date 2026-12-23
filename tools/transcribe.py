@@ -308,6 +308,45 @@ def refresh_source(base, args):
             raise
 
 
+def inherit_local(work, video, args):
+    import shutil
+    from quality import gate
+    source = work/'local-only/initial'
+    output = work.parent/'output'
+    if not (output/'edition.txt').is_file() or (output/'edition.txt').read_text().strip() != '簡易版':
+        return False
+    if not (source/'processing.json').is_file() or (work/'draft').exists():
+        return False
+    log = json.loads((source/'processing.json').read_text())
+    info = json.loads((source/'evidence/source.json').read_text())
+    tracks = [s['index'] for s in info['streams'] if s['codec_type'] == 'audio']
+    stat = video.stat()
+    if (log.get('source') != str(video) or log.get('source_stat') != [stat.st_size, stat.st_mtime_ns]
+            or log.get('models') != [DIALOGUE] or log.get('track') != tracks[args.track]
+            or log.get('status') != 'complete' or log.get('edition') != '簡易版'):
+        return False
+    if gate(source, output, args.reference, local_only=True):
+        raise RuntimeError('簡易版と一次認識の対応を確認してください')
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        stage = Path(tmp)/'initial'
+        shutil.copytree(source, stage)
+        log.pop('edition')
+        log['inherited_local'] = True
+        save(stage/'processing.json', log)
+        base = work/'initial'
+        old = Path(tmp)/'previous'
+        if base.exists():
+            base.rename(old)
+        try:
+            stage.rename(base)
+        except BaseException:
+            if old.exists():
+                old.rename(base)
+            raise
+    print('簡易版の一次認識と訂正済み発話を引き継ぎます', flush=True)
+    return True
+
+
 def complete(base, draft, dest, work, args):
     from improve import improve
     from supplement import supplied
@@ -428,6 +467,10 @@ if __name__=='__main__':
             p.error('同名の別録画があります。出力先を指定してください')
         stat=video.stat()
         changed=prior.get('source_stat') and prior['source_stat']!=[stat.st_size,stat.st_mtime_ns]
+        if (args.codex and args.speaker_review and not args.audit and not args.words
+                and not args.repair_segments and not changed and prior.get('status') != 'complete'
+                and inherit_local(work, video, args)):
+            raise SystemExit(complete(base,work.parent/'output',work/'draft',work,args))
         if changed or (args.local_only and prior and prior.get("edition") != "簡易版"):
             if args.resume_audio:
                 p.error('録画または認識条件が変更されているため以前の音声は再利用できません')
@@ -437,6 +480,8 @@ if __name__=='__main__':
                 raise SystemExit(gate(base,base,args.reference))
             raise SystemExit(complete(base,base,work/'draft',work,args))
         draft=work/'draft'
+        if prior.get('inherited_local') and args.codex and not draft.exists():
+            raise SystemExit(complete(base,work.parent/'output',draft,work,args))
         if prior.get('status')=='complete' and prior.get('pipeline')=='two-pass' and not draft.exists() and (
                 prior.get('phase')=='primary' or args.resume_audio or args.repair_segments):
             args.resume_audio=True
