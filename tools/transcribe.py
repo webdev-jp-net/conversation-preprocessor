@@ -311,6 +311,7 @@ def refresh_source(base, args):
 def complete(base, draft, dest, work, args):
     from improve import improve
     from supplement import supplied
+    from series_dictionary import dictionary_path, read_dictionary, update_dictionary
     supplement = supplied(args.video, args.supplement) if args.speaker_review else None
     if not has_video(base):
         print('AUDIO_ONLY', flush=True)
@@ -321,8 +322,11 @@ def complete(base, draft, dest, work, args):
         if args.speaker_review:
             from local_checklist import Checklist
             catalog = output.is_relative_to(ROOT/'recordings') and len(output.relative_to(ROOT/'recordings').parts) == 3
-            checklist = Checklist(catalog=catalog)
+            dictionary = dictionary_path(ROOT, output) if args.managed else None
+            checklist = Checklist(catalog=catalog, dictionary=dictionary is not None)
             checklist.check('一次音声認識')
+            if dictionary is not None:
+                checklist.check('シリーズ辞書の全文参照', skipped=not read_dictionary(dictionary))
         improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
                 speaker_review=args.speaker_review, local_only=True)
         if checklist:
@@ -344,6 +348,10 @@ def complete(base, draft, dest, work, args):
                 print(output)
                 if checklist:
                     checklist.check('成果物の出力')
+                    if dictionary is not None:
+                        checklist.require('シリーズ辞書の追加・訂正の確認と反映')
+                        update_dictionary(dictionary)
+                        checklist.check('シリーズ辞書の追加・訂正の確認と反映')
                     if catalog:
                         import csv
                         import sys
@@ -354,12 +362,18 @@ def complete(base, draft, dest, work, args):
                     (output/'transcript.md').read_text(encoding='utf-8')
                     checklist.check(checklist.steps[-1])
             return code
+    dictionary = dictionary_path(ROOT, work.parent/'output') if args.codex and args.speaker_review and args.managed else None
+    if dictionary is not None:
+        read_dictionary(dictionary)
     code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex,
                  speaker_review=args.speaker_review)
     if not args.codex:
         return code
     from review import finish
-    return finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True, supplement=supplement)
+    code = finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True, supplement=supplement)
+    if not code and dictionary is not None:
+        update_dictionary(dictionary)
+    return code
 
 
 if __name__=='__main__':

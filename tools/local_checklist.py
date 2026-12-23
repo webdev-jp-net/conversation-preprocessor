@@ -17,18 +17,21 @@ STEPS = (
 
 
 class Checklist:
-    def __init__(self, *, catalog=True):
+    def __init__(self, *, catalog=True, dictionary=False):
         self.steps = STEPS if catalog else (*STEPS[:-1], '出力先からの本文参照確認')
+        if dictionary:
+            self.steps = (self.steps[0], 'シリーズ辞書の全文参照', *self.steps[1:-1],
+                          'シリーズ辞書の追加・訂正の確認と反映', self.steps[-1])
         self.completed = 0
         print('LOCAL_CHECKLIST', flush=True)
         for step in self.steps:
             print(f'- [ ] {step}', flush=True)
 
-    def check(self, step):
+    def check(self, step, *, skipped=False):
         if self.completed >= len(self.steps) or self.steps[self.completed] != step:
             raise RuntimeError(f'チェックリストの順序が不正です: {step}')
         self.completed += 1
-        print(f'LOCAL_CHECKLIST - [x] {step}', flush=True)
+        print(f'LOCAL_CHECKLIST - [x] {step}' + ('（該当なし）' if skipped else ''), flush=True)
 
     def require(self, next_step):
         if self.completed >= len(self.steps) or self.steps[self.completed] != next_step:
