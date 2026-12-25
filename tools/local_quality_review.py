@@ -306,6 +306,11 @@ def signature(turns):
     return json.dumps(turns, ensure_ascii=False, sort_keys=True)
 
 
+def review_state(turns):
+    """Track only the fields read by the three review passes."""
+    return tuple((t['text'], t['speaker'], bool(t.get('join_previous'))) for t in turns)
+
+
 def review(draft, *, trigger=()):
     """Repeat full scans until no fixable findings remain; keep failures explicit."""
     turns = rows(draft/'transcript.jsonl')
@@ -313,7 +318,7 @@ def review(draft, *, trigger=()):
     rejected: dict = {}
     send('QUALITY_REVIEW_START', list(trigger))
     while True:
-        state = signature(turns)
+        state = review_state(turns)
         if state in seen:
             send('QUALITY_REVIEW_UNRESOLVED', ['修正によって同じ状態に戻りました'])
             return False
@@ -324,14 +329,13 @@ def review(draft, *, trigger=()):
             for step in REVIEW_STEPS[1:]:
                 completed(step + '（該当なし）')
             break
-        baseline = [turn.copy() for turn in turns]
         fill_candidates(turns, findings, rejected)
         completed(REVIEW_STEPS[1])
         proposed = decide_candidates(turns, findings, rejected)
         completed(REVIEW_STEPS[2])
         turns[:] = proposed
         completed(REVIEW_STEPS[3])
-        if turns == baseline:
+        if review_state(turns) == state:
             break
         print('QUALITY_RESCAN 全観点の再査読を開始', flush=True)
         show_plan()

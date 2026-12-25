@@ -47,6 +47,22 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertLess(output.index('QUALITY_DECISIONS_READY'), output.index('QUALITY_STEP - [x] 採用された修正を反映'))
         self.assertEqual(rows(self.draft/'transcript.jsonl')[0]['text'],'誤認識です。')
 
+    def test_notes_only_are_saved_without_rescan(self):
+        note = {'category': '本文・辞書', 'detail': '原音で語句を確認する'}
+        replies = [
+            {'lines': []}, {'lines': []}, {'lines': [[1]]},
+            {'id': 1, 'candidate': {'corrections': {'1': '誤認識です。'}}},
+            {'id': 1, 'adopt': False, 'notes': {'1': [note]}},
+            {'line': '1', 'notes': [note]},
+            {'issues': []},
+        ]
+        code, output = self.run_review(replies, always=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(output.count('QUALITY_CRITERION'), 3)
+        self.assertNotIn('QUALITY_RESCAN', output)
+        self.assertIn('LOCAL_REPORT_READY', output)
+        self.assertEqual(rows(self.draft/'transcript.jsonl'), [dict(self.turns[0], notes=[note])])
+
     def test_all_candidates_must_be_filled_before_decisions(self):
         turns = [dict(self.turns[0]), dict(start=1,end=2,speaker='乙',text='確認します。')]
         findings = [
