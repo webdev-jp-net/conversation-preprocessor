@@ -47,6 +47,26 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertLess(output.index('QUALITY_DECISIONS_READY'), output.index('QUALITY_STEP - [x] 採用された修正を反映'))
         self.assertEqual(rows(self.draft/'transcript.jsonl')[0]['text'],'誤認識です。')
 
+    def test_round_limit_stops_rescan_and_releases_adopted_changes(self):
+        replies = [
+            {'lines': []}, {'lines': []}, {'lines': [[1]]},
+            {'id': 1, 'candidate': {'corrections': {'1': '誤認識です。'}}},
+            {'id': 1, 'adopt': True},
+            {'lines': []}, {'lines': []}, {'lines': [[1]]},
+            {'id': 1, 'candidate': {'corrections': {'1': '誤認識でした。'}}},
+            {'id': 1, 'adopt': True},
+            {'issues': []},
+        ]
+        with patch('local_quality_review.gate', side_effect=(0, 0)), \
+                patch('builtins.input', side_effect=map(json.dumps, replies)), \
+                redirect_stdout(io.StringIO()) as output:
+            code = before_report(self.draft, self.draft, always=True, max_rounds=2)
+        self.assertEqual(code, 0)
+        self.assertEqual(output.getvalue().count('QUALITY_CRITERION'), 6)
+        self.assertEqual(output.getvalue().count('QUALITY_RESCAN'), 1)
+        self.assertIn('LOCAL_REPORT_READY', output.getvalue())
+        self.assertEqual(rows(self.draft/'transcript.jsonl')[0]['text'], '誤認識でした。')
+
     def test_notes_only_are_saved_without_rescan(self):
         note = {'category': '本文・辞書', 'detail': '原音で語句を確認する'}
         replies = [

@@ -306,15 +306,19 @@ def signature(turns):
     return json.dumps(turns, ensure_ascii=False, sort_keys=True)
 
 
+MAX_ROUNDS = 5
+
+
 def review_state(turns):
     """Track only the fields read by the three review passes."""
     return tuple((t['text'], t['speaker'], bool(t.get('join_previous'))) for t in turns)
 
 
-def review(draft, *, trigger=()):
-    """Repeat full scans until no fixable findings remain; keep failures explicit."""
+def review(draft, *, trigger=(), max_rounds=MAX_ROUNDS):
+    """Repeat full scans until no fixable findings remain or the round limit is reached."""
     turns = rows(draft/'transcript.jsonl')
     seen = set()
+    rounds = 0
     rejected: dict = {}
     send('QUALITY_REVIEW_START', list(trigger))
     while True:
@@ -335,7 +339,8 @@ def review(draft, *, trigger=()):
         completed(REVIEW_STEPS[2])
         turns[:] = proposed
         completed(REVIEW_STEPS[3])
-        if review_state(turns) == state:
+        rounds += 1
+        if review_state(turns) == state or rounds >= max_rounds:
             break
         print('QUALITY_RESCAN 全観点の再査読を開始', flush=True)
         show_plan()
@@ -353,7 +358,7 @@ def review(draft, *, trigger=()):
     return True
 
 
-def before_report(base, draft, reference=None, *, always=False):
+def before_report(base, draft, reference=None, *, always=False, max_rounds=MAX_ROUNDS):
     """The report gate invokes the same routine for reported or machine failures."""
     previous = set()
     if not always:
@@ -370,7 +375,7 @@ def before_report(base, draft, reference=None, *, always=False):
                 return 2
             previous.add(state)
             trigger = [*issues, *(['機械検査不合格'] if code else [])]
-            if not review(draft, trigger=trigger):
+            if not review(draft, trigger=trigger, max_rounds=max_rounds):
                 return 2
             review_notes(draft)
             code = gate(base, draft, reference, local_only=True)
@@ -407,7 +412,10 @@ def output_version(output):
 def main():
     parser = argparse.ArgumentParser(description='既存の簡易版を査読し、品質を改善する')
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
+    parser.add_argument('--max-rounds', type=int, default=MAX_ROUNDS, help='査読の周回の上限')
     args = parser.parse_args()
+    if args.max_rounds < 1:
+        parser.error('--max-rounds は1以上を指定してください')
     recording = args.recording.resolve()
     output = recording/'output'
     base = recording/'work/local-only/initial'
@@ -423,7 +431,7 @@ def main():
             with tempfile.TemporaryDirectory(dir=recording/'work/local-only') as temp:
                 draft = Path(temp)/'output'
                 shutil.copytree(output, draft)
-                code = before_report(base, draft, always=True)
+                code = before_report(base, draft, always=True, max_rounds=args.max_rounds)
                 if not code:
                     if output_version(output) != version:
                         raise RuntimeError('実行中に成果物が別の処理で更新されました')
