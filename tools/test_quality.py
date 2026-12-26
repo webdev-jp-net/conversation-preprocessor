@@ -17,6 +17,10 @@ class QualityTest(unittest.TestCase):
         self.draft = Path(tmp.name)/'draft'
         self.ref = ROOT/'tests/fixtures/ref.txt'
         shutil.copytree(ROOT/'tests/results/baseline', self.base)
+        processing = self.base/'processing.json'
+        log = json.loads(processing.read_text())
+        log['source'] = str(ROOT/'tests/fixtures/sample.mp4')
+        save(processing, log)
         self.draft.mkdir()
         self.turns: list[dict] = [dict(segment=0, start=.674, end=5.822, speaker='Kyoko',
                            text=self.ref.read_text().strip())]
@@ -174,7 +178,7 @@ class QualityTest(unittest.TestCase):
         work = self.base.parent/'work'
         work.mkdir()
         candidate = dict(start=.2, end=.5, speaker='Kyoko', text='（笑）')
-        overlap = dict(start=2., end=2.5, speaker='別の参加者', text='（うなずき）', anchor=2.25)
+        overlap = dict(start=2., end=2.5, speaker='別の参加者', text='（驚き）', anchor=2.25)
         replies = [{'done': True}, {'done': True}]
         with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))), \
                 patch('reactions.inspect', side_effect=[[candidate, overlap], [candidate, overlap]]) as inspect:
@@ -182,9 +186,9 @@ class QualityTest(unittest.TestCase):
         self.assertEqual([call.args[6] for call in inspect.call_args_list], ['candidate', 'confirm'])
         output = work.parent/'output'
         data = [json.loads(line) for line in (output/'transcript.jsonl').read_text().splitlines()]
-        self.assertEqual([t['text'] for t in data if t.get('reaction')], ['（笑）', '（うなずき）'])
+        self.assertEqual([t['text'] for t in data if t.get('reaction')], ['（笑）', '（驚き）'])
         self.assertEqual(check(self.base, output, self.ref), {})
-        self.assertIn('別の参加者　（うなずき）', (output/'transcript.srt').read_text())
+        self.assertIn('別の参加者　（驚き）', (output/'transcript.srt').read_text())
         # A resumed scan reuses confirmed windows and does not duplicate the reactions.
         from reactions import collect, merge
         info = json.loads((self.base/'processing.json').read_text())
@@ -203,9 +207,35 @@ class QualityTest(unittest.TestCase):
         candidate = dict(start=.5, end=1, speaker='Kyoko', text='（笑）')
         replies = [dict(phase='candidate',start=0,preview=[[.5,1.5]]),
                    dict(phase='candidate',start=0,reactions=[candidate])]
+        from uuid import uuid4
+        import os
+        thread = str(uuid4())
+        directory = folder/'sessions/2026/12/26'
+        directory.mkdir(parents=True)
+        log = directory/f'rollout-{thread}.jsonl'
+        metadata = {'id': thread, 'source': {'subagent': {'thread_spawn': {'parent_thread_id': 'parent'}}}}
+        def record(model):
+            log.write_text(json.dumps({'type':'session_meta','payload':metadata})+'\n'+
+                           json.dumps({'type':'turn_context','payload':{'model':model}})+'\n')
+        from image_review import worker_model
+        record('gpt-6.3-astra')
+        with self.assertRaises(ValueError):
+            worker_model(folder/'sessions', thread, 'parent')
+        record('gpt-6.1-terra')
+        with self.assertRaises(ValueError):
+            worker_model(folder/'sessions', thread, 'different-parent')
+
+        class WorkerReplies(StringIO):
+            def readline(self):
+                (folder/'overview.receipt').write_text(thread)
+                return super().readline()
+
+        environment = patch.dict(os.environ, CODEX_HOME=str(folder), CODEX_THREAD_ID='parent')
+        self.addCleanup(environment.stop)
+        environment.start()
         with patch('reactions.playback', return_value=b'audio'), \
                 patch('reactions.reaction_frames', return_value=[{'at': .5, 'path': 'image.jpg'}]) as frames, \
-                patch('sys.stdin', StringIO('\n'.join(map(json.dumps,replies)))):
+                patch('sys.stdin', WorkerReplies('\n'.join(map(json.dumps,replies)))):
             inspect(self.base, {'offset':0}, folder, [], 0, 6, 'candidate')
             self.assertEqual(frames.call_args_list[0].args[2:4], ([(0,6)],1))
             self.assertEqual(frames.call_args_list[1].args[2:4], ([(.5,1.5)],4))

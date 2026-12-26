@@ -1,10 +1,12 @@
 """Collect and verify nonverbal reactions against the original recording."""
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+from image_review import worker_model
 from drive_media import media
 from relisten import playback
 from transcribe import save, has_video, union
@@ -33,11 +35,12 @@ def collect(base, info, work, folder, turns, *, confirm=False):
         return []
     for a, b in reaction_windows(info['duration']):
         key = str(a)
-        candidates = state['candidates'][key]
+        candidates = [item for item in state['candidates'][key] if item['text'] != '（うなずき）']
         if candidates and key not in state['confirmed']:
             state['confirmed'][key] = inspect(base, info, folder, turns, a, b, 'confirm', candidates)
             save(checkpoint, state)
-    return [reaction for items in state['confirmed'].values() for reaction in items]
+    return [reaction for items in state['confirmed'].values() for reaction in items
+            if reaction['text'] != '（うなずき）']
 
 
 def reaction_frames(info, folder, spans, fps, first=0):
@@ -77,18 +80,35 @@ def inspect(base, info, folder, turns, a, b, phase, candidates=None):
         frames = reaction_frames(info, folder, spans, 1 if phase == 'candidate' else 4)
         if not frames and b-a >= .25:
             raise RuntimeError('反応確認用の映像がありません')
-    labels = REACTIONS if frames else tuple(r for r in REACTIONS if r != '（うなずき）')
+    labels = tuple(r for r in REACTIONS if r != '（うなずき）')
     packet = dict(phase=phase, start=a, end=b, audio=str(sound), audio_start=max(a, info['offset']),
                   frames=frames, labels=labels, candidates=candidates or [],
                   turns=[t for t in turns if t['start'] < b and t['end'] > a])
+    parent = os.environ.get('CODEX_THREAD_ID')
+    guarded = video and phase == 'candidate'
+    manifest = folder / 'overview.json'
+    receipt = manifest.with_suffix('.receipt')
     while True:
+        if guarded:
+            if not parent:
+                raise RuntimeError('概観画像の担当確認には Codex セッションが必要です')
+            receipt.unlink(missing_ok=True)
+            save(manifest, {'parent': parent, 'frames': packet.pop('frames', [])})
+            packet['image_review_packet'] = str(manifest)
         print('CODEX_REACTIONS '+json.dumps(packet, ensure_ascii=False), flush=True)
         line = sys.stdin.readline()
         if not line:
             raise RuntimeError('反応の照合が中断されました')
         reply = json.loads(line)
         if reply.get('phase') != phase or reply.get('start') != a:
+            if guarded:
+                raise ValueError('画像確認の応答区間が一致しません')
             continue
+        if guarded:
+            if not receipt.is_file():
+                raise RuntimeError('画像担当が概観画像を取得していません')
+            sessions = Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))/'sessions'
+            worker_model(sessions, receipt.read_text(), parent)
         if 'preview' in reply:
             spans = reply['preview']
             if (not video or not isinstance(spans, list) or not spans
@@ -102,6 +122,8 @@ def inspect(base, info, folder, turns, a, b, phase, candidates=None):
             continue
         result = reply.get('reactions')
         if not isinstance(result, list):
+            if guarded:
+                raise ValueError('画像確認結果が必要です')
             continue
         for item in result:
             if (item.get('text') not in labels or not isinstance(item.get('speaker'), str)

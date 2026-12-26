@@ -8,17 +8,22 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sys
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
-from drive_auth import authorize, NoRedirect
+from drive_auth import ConsentRequired, NoRedirect, account_names, account_path, authorize
 
 
-def drive_request():
+class NoAccess(ValueError):
+    pass
+
+
+def drive_request(ask=True):
     token = os.environ.pop('GOOGLE_DRIVE_ACCESS_TOKEN', None)
     credentials = os.environ.pop('MOVIE_DRIVE_CLIENT', None)
-    current = authorize(credentials) if credentials else None
+    current = authorize(credentials, ask) if credentials else None
     if not token and not current:
         raise RuntimeError('Google Drive API の読み取り認証がありません')
     def request(path, query, **headers):
@@ -29,14 +34,52 @@ def drive_request():
     return request
 
 
+def with_access(action):
+    """登録済みのアカウントを順に試し、対象を読めたアカウントの結果を返す。"""
+    if os.getenv('MOVIE_DRIVE_CLIENT') != 'auto':
+        return action(drive_request())
+    failures = {}
+    def attempt(name, ask):
+        os.environ['MOVIE_DRIVE_CLIENT'] = account_path(name)
+        try:
+            return True, action(drive_request(ask))
+        except HTTPError as exc:
+            if exc.code not in (403, 404):
+                raise
+            failures[name] = f'HTTP {exc.code}'
+        except NoAccess as exc:
+            failures[name] = str(exc)
+        return False, None
+
+    waiting = []
+    for name in account_names():
+        try:
+            found, result = attempt(name, False)
+        except ConsentRequired:
+            waiting.append(name)
+            continue
+        if found:
+            return result
+    # 許可済みのアカウントで読めない場合だけ、未許可・失効中のアカウントの同意を求める。
+    for name in waiting:
+        print(f'Google の許可が必要なアカウント {name}', file=sys.stderr, flush=True)
+        found, result = attempt(name, True)
+        if found:
+            return result
+    raise RuntimeError('どのアカウントでも読み取れません ' + '、'.join(f'{k} {v}' for k, v in failures.items()))
+
+
 def list_folder(folder_id):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', folder_id):
         raise ValueError('Drive フォルダ ID が不正です')
-    request = drive_request()
+    return with_access(lambda request: folder_videos(request, folder_id))
+
+
+def folder_videos(request, folder_id):
     with request('/' + folder_id, 'fields=mimeType,capabilities(canListChildren)') as response:
         folder = json.load(response)
     if folder['mimeType'] != 'application/vnd.google-apps.folder' or not folder['capabilities']['canListChildren']:
-        raise ValueError('指定したフォルダを一覧できません')
+        raise NoAccess('指定したフォルダを一覧できません')
     params = {
         'q': f"'{folder_id}' in parents and trashed = false and (mimeType contains 'video/' or mimeType contains 'audio/')",
         'fields': 'nextPageToken,incompleteSearch,files(id,name,size,md5Checksum)',
@@ -59,7 +102,10 @@ def list_folder(folder_id):
 def drive_reader(file_id, size, checksum):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', file_id) or size <= 0:
         raise ValueError('Drive 録画情報が不正です')
-    request = drive_request()
+    return with_access(lambda request: open_reader(request, file_id, size, checksum))
+
+
+def open_reader(request, file_id, size, checksum):
     with request('/' + file_id, 'fields=size,md5Checksum') as response:
         meta = json.load(response)
     if int(meta['size']) != size or meta['md5Checksum'] != checksum:
@@ -132,7 +178,7 @@ def media(source):
 
 def use_default_client():
     if not os.getenv('GOOGLE_DRIVE_ACCESS_TOKEN') and not os.getenv('MOVIE_DRIVE_CLIENT'):
-        os.environ['MOVIE_DRIVE_CLIENT'] = 'keychain'
+        os.environ['MOVIE_DRIVE_CLIENT'] = 'auto'
 
 
 if __name__ == '__main__':

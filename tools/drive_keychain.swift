@@ -6,10 +6,17 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+let args = CommandLine.arguments
+// 末尾にアカウント名を付けると、既定とは別の項目を使う。
+let named = args.count > 1 && args.count == (args[1] == "read" ? 3 : 4)
+if named && args.last!.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) == nil {
+    fail("アカウント名が不正です")
+}
+
 let key: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
     kSecAttrService as String: "movie-analytics.google-drive.oauth",
-    kSecAttrAccount as String: "desktop-client"
+    kSecAttrAccount as String: named ? "desktop-client:" + args.last! : "desktop-client"
 ]
 
 func readClient() -> Data {
@@ -24,11 +31,10 @@ func readClient() -> Data {
     return data
 }
 
-let args = CommandLine.arguments
-if args.count == 2 && args[1] == "read" {
+if args.count == (named ? 3 : 2) && args[1] == "read" {
     guard isatty(STDOUT_FILENO) == 0 else { fail("端末への出力は禁止です") }
     FileHandle.standardOutput.write(readClient())
-} else if args.count == 3 && ["import", "verify", "trash"].contains(args[1]) {
+} else if args.count == (named ? 4 : 3) && ["import", "verify", "trash"].contains(args[1]) {
     let source = URL(fileURLWithPath: args[2])
     guard let data = try? Data(contentsOf: source),
           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

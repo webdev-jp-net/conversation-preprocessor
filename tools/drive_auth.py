@@ -1,11 +1,15 @@
 """Desktop OAuth with refresh tokens held in macOS Keychain. No token files or request logs."""
+import argparse
 from base64 import urlsafe_b64encode
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
+import sys
 from threading import Lock, Thread, Event
 from http.client import HTTPConnection
 from time import monotonic
@@ -19,11 +23,48 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+LOCAL = Path(__file__).resolve().parents[1]/'runtime/.local'
+CLIENT_HELPER = LOCAL/'bin/drive-keychain'
+# 同じソースから作る追加アカウント用。既定用を作り直すと、キーチェーンの許可を求める確認が再度出るため分ける。
+ACCOUNT_HELPER = LOCAL/'bin/drive-keychain-accounts'
+ACCOUNTS = LOCAL/'drive-accounts.json'
+
+
+def read_accounts():
+    """base は最初に登録したアカウントの名前。own_client は専用の OAuth クライアントを登録した名前か。"""
+    if not ACCOUNTS.exists():
+        return dict(base='default', own_client={})
+    return json.loads(ACCOUNTS.read_text())
+
+
+def write_accounts(accounts):
+    temp = ACCOUNTS.with_suffix('.tmp')
+    temp.write_text(json.dumps(accounts, ensure_ascii=False, indent=2) + '\n')
+    os.replace(temp, ACCOUNTS)
+
+
+def account_path(name):
+    accounts = read_accounts()
+    if name == accounts['base']:
+        return 'keychain'
+    if name not in accounts['own_client']:
+        raise RuntimeError(f'登録されていないアカウント名です {name}')
+    return 'keychain:' + name
+
+
+def account_names():
+    accounts = read_accounts()
+    return [accounts['base'], *accounts['own_client']]
+
+
 def load_client(path):
-    if path == 'keychain':
-        helper = Path(__file__).resolve().parents[1]/'runtime/.local/bin/drive-keychain'
+    if path == 'keychain' or path.startswith('keychain:'):
+        name = path.partition(':')[2]
+        if name:
+            account_path(name)
+        own = name and read_accounts()['own_client'][name]
         try:
-            data = subprocess.check_output([helper, 'read'])
+            data = subprocess.check_output([ACCOUNT_HELPER, 'read', name] if own else [CLIENT_HELPER, 'read'])
         except subprocess.CalledProcessError:
             raise RuntimeError('Google Drive クライアントをキーチェーンから取得できません') from None
     else:
@@ -31,7 +72,7 @@ def load_client(path):
     return json.loads(data)['installed']
 
 
-TOKEN_HELPER = Path(__file__).resolve().parents[1]/'runtime/.local/bin/drive-token'
+TOKEN_HELPER = LOCAL/'bin/drive-token'
 
 
 def read_refresh(client_id):
@@ -121,10 +162,16 @@ class InvalidGrant(RuntimeError):
     pass
 
 
-def authorize(path):
+class ConsentRequired(RuntimeError):
+    pass
+
+
+def authorize(path, ask=True):
     client = load_client(path)
     client_id = client['client_id']
-    persistent = path == 'keychain'
+    persistent = path == 'keychain' or path.startswith('keychain:')
+    # 同じクライアントを複数の Google アカウントで使えるよう、更新トークンは名前ごとに分ける。
+    token_key = path.removeprefix('keychain:') + ':' + client_id if path.startswith('keychain:') else client_id
     def exchange(**fields):
         data = urlencode(dict(client_id=client['client_id'],client_secret=client['client_secret'],**fields))
         req = Request('https://oauth2.googleapis.com/token',data.encode())
@@ -151,14 +198,16 @@ def authorize(path):
             except InvalidGrant:
                 refresh = None
         if not refresh:
+            if not ask:
+                raise ConsentRequired('Google の許可が必要です')
             token = exchange(**request_consent(client))
             if persistent and not token.get('refresh_token'):
                 raise RuntimeError('Google から更新トークンが発行されませんでした')
         if persistent and token.get('refresh_token') != refresh:
-            save_refresh(client_id, token['refresh_token'])
+            save_refresh(token_key, token['refresh_token'])
         return token
 
-    session = renew(read_refresh(client_id) if persistent else None)
+    session = renew(read_refresh(token_key) if persistent else None)
     lock = Lock()
 
     def current():
@@ -168,3 +217,49 @@ def authorize(path):
                 session = renew(session.get('refresh_token'))
             return session['access_token']
     return current
+
+
+def account_email(path):
+    req = Request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)')
+    req.add_unredirected_header('Authorization', 'Bearer ' + authorize(path)())
+    with build_opener(NoRedirect).open(req, timeout=30) as response:
+        return json.load(response)['user']['emailAddress']
+
+
+def add_account(name, client_json=None):
+    accounts = read_accounts()
+    if name == accounts['base'] or not re.fullmatch(r'[A-Za-z0-9_-]+', name):
+        raise ValueError(f'アカウント名は {accounts["base"]} 以外の英数字・ハイフン・下線で指定してください')
+    known = accounts['own_client'].get(name)
+    if client_json:
+        if known is False:
+            raise ValueError(f'{name} は既定のクライアントで登録済みです。別の名前を指定してください')
+        if subprocess.run([ACCOUNT_HELPER, 'import', client_json, name]).returncode:
+            raise RuntimeError('OAuth クライアントを登録できませんでした')
+    if known is None:
+        accounts['own_client'][name] = bool(client_json)
+        write_accounts(accounts)
+    return account_email('keychain:' + name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Google Drive のアカウントの登録')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('list', help='登録済みの名前を表示')
+    add = commands.add_parser('add', help='アカウントを登録して Google の同意画面を開く')
+    add.add_argument('name')
+    add.add_argument('client_json', nargs='?', help='デスクトップ用 OAuth クライアントの JSON。省略時は既定のクライアントを使う')
+    args = parser.parse_args()
+    try:
+        if args.command == 'add':
+            print(f'登録しました {args.name} {add_account(args.name, args.client_json)}')
+        else:
+            print(*account_names(), sep='\n')
+    except HTTPError as exc:
+        sys.exit(f'Google Drive の確認に失敗しました HTTP {exc.code}')
+    except (ValueError, RuntimeError, OSError) as exc:
+        sys.exit(str(exc))
+
+
+if __name__ == '__main__':
+    main()

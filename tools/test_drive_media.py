@@ -1,8 +1,10 @@
 import subprocess
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from pathlib import Path
-from drive_auth import authorize
+from tempfile import TemporaryDirectory
+from drive_auth import ConsentRequired, account_names, account_path, add_account, authorize, load_client
 from drive_media import drive_reader, serve, list_folder, use_default_client
 from unittest.mock import patch
 from io import BytesIO
@@ -12,6 +14,8 @@ import os
 class StreamTest(unittest.TestCase):
     def test_folder_uses_project_auth_and_all_pages(self):
         with patch.dict(os.environ, {}, clear=True), patch('drive_media.authorize') as auth, \
+                patch('drive_media.account_names', return_value=['default']), \
+                patch('drive_media.account_path', return_value='keychain'), \
                 patch('drive_media.build_opener') as opener:
             use_default_client()
             auth.return_value.return_value = 'test'
@@ -22,7 +26,7 @@ class StreamTest(unittest.TestCase):
                 BytesIO(b'{"files":[{"name":"meeting.mp4","size":"42","id":"video","md5Checksum":"abc"}]}'),
             ]
             self.assertEqual(list_folder('folder'), [dict(name='meeting.mp4', size=42, id='video', md5='abc')])
-            auth.assert_called_once_with('keychain')
+            auth.assert_called_once_with('keychain', False)
             self.assertIn('audio%2F', request.call_args.args[0].full_url)
             self.assertIn('video%2F', request.call_args.args[0].full_url)
             self.assertIn('pageToken=more', request.call_args.args[0].full_url)
@@ -56,6 +60,69 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(authorize('keychain')(), 'two')
             consent.assert_called_once()
             save.assert_called_once_with('test', 'saved')
+
+    def test_register_accounts(self):
+        with TemporaryDirectory() as folder, \
+             patch('drive_auth.ACCOUNTS', Path(folder)/'accounts.json'), \
+             patch('drive_auth.account_email', return_value='user@example.com'), \
+             patch('drive_auth.subprocess.run') as run, \
+             patch('drive_auth.subprocess.check_output', return_value=b'{"installed":{}}') as read:
+            run.return_value.returncode = 0
+            add_account('shared')
+            run.assert_not_called()
+            add_account('work', 'client.json')
+            self.assertEqual(run.call_args.args[0][1:], ['import', 'client.json', 'work'])
+            self.assertEqual(account_names(), ['default', 'shared', 'work'])
+            for name, expected in (('default', ['read']), ('shared', ['read']), ('work', ['read', 'work'])):
+                load_client(account_path(name))
+                self.assertEqual(read.call_args.args[0][1:], expected)
+            with self.assertRaises(RuntimeError):
+                account_path('missing')
+
+    def test_account_is_chosen_by_access(self):
+        def run(results):
+            """results はアカウント名と、読めるか・HTTP エラー・許可待ちの対応。"""
+            asked = []
+            def auth(path, ask):
+                if results[path] == 'consent':
+                    if not ask:
+                        raise ConsentRequired
+                    asked.append(path)
+                return lambda: path
+            def reply(req, timeout):
+                result = results[req.get_header('Authorization').removeprefix('Bearer ')]
+                if isinstance(result, int):
+                    raise HTTPError(req.full_url, result, '', None, None)
+                if 'fields=mimeType' in req.full_url:
+                    return BytesIO(b'{"mimeType":"application/vnd.google-apps.folder","capabilities":{"canListChildren":true}}')
+                return BytesIO(b'{"files":[]}')
+            with patch.dict(os.environ, {}, clear=True), \
+                 patch('drive_media.account_names', return_value=list(results)), \
+                 patch('drive_media.account_path', side_effect=str), \
+                 patch('drive_media.authorize', side_effect=auth) as authorized, \
+                 patch('drive_media.build_opener') as opener:
+                opener.return_value.open.side_effect = reply
+                use_default_client()
+                self.assertEqual(list_folder('folder'), [])
+                return [c.args[0] for c in authorized.call_args_list], asked
+        self.assertEqual(run(dict(admin='ok', other='ok')), (['admin'], []))
+        self.assertEqual(run(dict(admin=404, other='ok')), (['admin', 'other'], []))
+        self.assertEqual(run(dict(admin='consent', other='ok')), (['admin', 'other'], []))
+        self.assertEqual(run(dict(admin=404, other='consent')), (['admin', 'other', 'other'], ['other']))
+        with self.assertRaisesRegex(RuntimeError, 'admin HTTP 404、other HTTP 403'):
+            run(dict(admin=404, other=403))
+        with self.assertRaises(HTTPError):
+            run(dict(admin=500, other='ok'))
+
+    def test_account_tokens_are_separate(self):
+        client = dict(client_id='id', client_secret='test')
+        with patch('drive_auth.load_client', return_value=client), \
+             patch('drive_auth.read_refresh', return_value='saved') as read, \
+             patch('drive_auth.build_opener') as opener:
+            opener.return_value.open.side_effect = lambda *a, **k: BytesIO(b'{"access_token":"one","expires_in":3600}')
+            authorize('keychain')
+            authorize('keychain:work')
+            self.assertEqual([c.args[0] for c in read.call_args_list], ['id', 'work:id'])
 
     def test_missing_auth(self):
         with patch.dict(os.environ, {}, clear=True):
