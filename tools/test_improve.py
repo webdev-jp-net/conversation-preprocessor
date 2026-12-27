@@ -21,14 +21,14 @@ class ImproveTest(unittest.TestCase):
 
     def test_first_meet_recording_uses_display_name(self):
         spans = [(0, 3, "voice1"), (5, 8, "voice1")]
-        names = labels("0 山田花子\n1 山田花子\n5 山田花子\n6 山田花子")
+        names = labels("0 名前太郎\n1 名前太郎\n5 名前太郎\n6 名前太郎")
         rows_in = [
             dict(id=i, start=a, end=b, text="はい", flags=[])
             for i, (a, b, _) in enumerate(spans)
         ]
         turns, anchors = separate(ROOT, rows_in, spans, names)
-        self.assertEqual([turn["speaker"] for turn in turns], ["山田花子", "山田花子"])
-        self.assertIn("山田花子", anchors)
+        self.assertEqual([turn["speaker"] for turn in turns], ["名前太郎", "名前太郎"])
+        self.assertIn("名前太郎", anchors)
 
     def test_speaker_rounds(self):
         turns = [dict(start=i, end=i+1, text=text, speaker='', voice=voice)
@@ -40,23 +40,23 @@ class ImproveTest(unittest.TestCase):
             def replies():
                 yield '{"voices":{"speaker_1":"ジョン"}}'
                 self.assertEqual(rows(path)[1]['candidate'], 'ジョン')
-                yield '{"voices":{"speaker_0":"山田"},"lines":{"3":"ジョン"}}'
-                self.assertEqual([r['candidate'] for r in rows(path)], ['山田','ジョン','ジョン'])
+                yield '{"voices":{"speaker_0":"名前太郎"},"lines":{"3":"ジョン"}}'
+                self.assertEqual([r['candidate'] for r in rows(path)], ['名前太郎','ジョン','ジョン'])
                 yield '{"done":true}'
             with patch('sys.stdin') as stdin:
                 stdin.readline.side_effect = replies()
                 review_speakers(turns, anchors, Path(td), local_only=True)
-            self.assertEqual([t['speaker'] for t in turns], ['山田','ジョン','ジョン'])
-            self.assertEqual(anchors, {'山田':[], 'ジョン':[]})
+            self.assertEqual([t['speaker'] for t in turns], ['名前太郎','ジョン','ジョン'])
+            self.assertEqual(anchors, {'名前太郎':[], 'ジョン':[]})
             self.assertEqual(turns[2]['voice'], 'speaker_0')
 
     def test_detailed_inference_is_only_a_candidate(self):
         turns = [dict(voice='speaker_0', text='はい', speaker='')]
         anchors: dict[str, list[float]] = {}
-        replies = '{"voices":{"speaker_0":"山田"}}\n{"done":true}\n'
+        replies = '{"voices":{"speaker_0":"名前太郎"}}\n{"done":true}\n'
         with tempfile.TemporaryDirectory() as td, patch('sys.stdin', io.StringIO(replies)):
             review_speakers(turns, anchors, Path(td), local_only=False)
-        self.assertEqual(turns[0]['speaker_hint'], '山田')
+        self.assertEqual(turns[0]['speaker_hint'], '名前太郎')
         self.assertEqual(turns[0]['speaker'], '')
         self.assertEqual(anchors, {})
 

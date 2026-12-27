@@ -1,0 +1,205 @@
+"""Hand the whole transcript to a dedicated reader through one fixed instruction.
+
+This program starts the reader itself and passes the instruction; the agent
+running the review never handles the text. The reader first runs a check that
+compares what its own session recorded receiving with that instruction, and
+the review continues only on an answer from that same session.
+"""
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+TEMPLATE = Path(__file__).with_name('local_reader_prompt.txt')
+INSTRUCTIONS = Path(__file__).with_name('local_reader_instructions.txt')
+FIELDS = {'token', 'corrections', 'lines', 'join', 'break', 'summary'}
+
+
+def plain(text):
+    return ''.join(text.split())
+
+
+def digest(text):
+    return hashlib.sha256(plain(text).encode()).hexdigest()
+
+
+def ready():
+    """Fail before any interactive work when no reader could be started later."""
+    program = shutil.which('claude')
+    if not program:
+        raise RuntimeError('全体の通読を担当するエージェントを起動できません（claude コマンドが見つかりません）')
+    try:
+        status = json.loads(subprocess.run([program, 'auth', 'status'], capture_output=True, text=True,
+                                           timeout=60).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        status = {}
+    if status.get('loggedIn') is not True:
+        raise RuntimeError('全体の通読を担当するエージェントを起動できません'
+                           '（claude コマンドにログインしていません。ターミナルで claude を起動し /login を実行してください）')
+    return program
+
+
+def record(session):
+    """The entries an agent's session wrote about itself."""
+    home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home()/'.claude')
+    for path in home.glob(f'projects/*/{session}.jsonl') if session else ():
+        for line in path.read_text(encoding='utf-8').splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and not entry.get('isSidechain'):
+                yield entry
+
+
+def words(content):
+    if isinstance(content, str):
+        return content
+    return ''.join(words(block.get('text') or block.get('content') or '')
+                   for block in content or [] if isinstance(block, dict))
+
+
+def delivered():
+    """The instruction as the running agent's own session recorded receiving it."""
+    for entry in record(os.environ.get('CLAUDE_CODE_SESSION_ID')):
+        if entry.get('type') == 'user':
+            return words((entry.get('message') or {}).get('content'))
+    return None
+
+
+def unread(folder, session):
+    """Lines of the transcript and the dictionary that never reached the reader's screen."""
+    screen = '\n'.join(
+        words(block.get('content')) for entry in record(session) if entry.get('type') == 'user'
+        for block in ((entry.get('message') or {}).get('content') or [])
+        if isinstance(block, dict) and block.get('type') == 'tool_result')
+    missing = {}
+    for name in ('transcript.json', 'dictionary.tsv'):
+        if (folder/name).is_file():
+            rows = [row for row in (folder/name).read_text(encoding='utf-8').splitlines() if row.strip(' []')]
+            missing[name] = sum(row not in screen for row in rows)
+    return {name: count for name, count in missing.items() if count}
+
+
+def instructions():
+    """The read-through instructions, one per line, in the words they were given in."""
+    return [line.strip() for line in INSTRUCTIONS.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+
+def prepare(folder, turns, instruction, dictionary=None, summary=''):
+    """Write what the reader reads and the instruction for one read-through."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder/'verified.json').unlink(missing_ok=True)
+    lines = [dict(line=n, speaker=t['speaker'], text=t['text'], join_previous=bool(t.get('join_previous')))
+             for n, t in enumerate(turns, 1)]
+    (folder/'transcript.json').write_text(
+        '[\n' + ',\n'.join(json.dumps(line, ensure_ascii=False) for line in lines) + '\n]\n', encoding='utf-8')
+    # The reader works inside this folder only; it gets a copy of the dictionary, not its directory.
+    glossary = 'なし'
+    if dictionary and Path(dictionary).is_file():
+        shutil.copyfile(dictionary, folder/'dictionary.tsv')
+        glossary = folder/'dictionary.tsv'
+    picture = 'なし'
+    if summary:
+        picture = folder/'summary.txt'
+        picture.write_text(summary, encoding='utf-8')
+    token = secrets.token_hex(8)
+    values = dict(instruction=instruction, tool=Path(__file__).resolve(), folder=folder,
+                  transcript=folder/'transcript.json',
+                  token=token, dictionary=glossary, summary=picture)
+    text = TEMPLATE.read_text(encoding='utf-8')
+    for key, value in values.items():
+        text = text.replace(f'<<{key}>>', str(value))
+    (folder/'prompt.txt').write_text(text, encoding='utf-8')
+    return folder/'prompt.txt', token
+
+
+def check_command(folder):
+    return f'python3 {Path(__file__).resolve()} verify {folder}'
+
+
+def launch(folder, prompt, timeout=3600):
+    """Start a new agent on the instruction; return its session and its final answer."""
+    (folder/'verified.json').unlink(missing_ok=True)
+    # It may read, and run the one check. It writes nothing: its answer is its final message.
+    command = [ready(), '-p', prompt.read_text(encoding='utf-8'), '--output-format', 'json',
+               '--allowedTools', 'Read', f'Bash({check_command(folder)})']
+    try:
+        # The reader gets the instruction and nothing else: not this process's input stream.
+        done = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('全体の通読を担当するエージェントが時間内に終わりませんでした') from None
+    try:
+        report = json.loads(done.stdout)
+    except ValueError:
+        report = {}
+    if done.returncode or not isinstance(report, dict) or not report.get('session_id') or report.get('is_error'):
+        reason = (report.get('result') if isinstance(report, dict) else '') or done.stderr.strip() or done.stdout.strip()
+        raise RuntimeError('全体の通読を担当するエージェントが失敗しました: ' + str(reason)[:300])
+    missing = unread(folder, report['session_id'])
+    if missing and (folder/'verified.json').is_file():
+        raise RuntimeError('通読されていない行があります: ' + json.dumps(missing, ensure_ascii=False))
+    return report.get('session_id'), report.get('result')
+
+
+def verify(folder):
+    """Run by the reader first: is what reached it the instruction this program wrote?"""
+    folder = Path(folder)
+    prompt = folder/'prompt.txt'
+    (folder/'verified.json').unlink(missing_ok=True)
+    received = delivered()
+    if not prompt.is_file() or received is None:
+        print('指示文の照合 不合格: このエージェントが受け取った指示の記録を読めません。'
+              '通読を始めずに、この表示を報告して終了してください')
+        return 1
+    issued = prompt.read_text(encoding='utf-8')
+    if digest(received) != digest(issued):
+        print('指示文の照合 不合格: 受け取った指示が、プログラムの出した指示文と一致しません。'
+              '通読を始めずに、この表示を報告して終了してください')
+        return 1
+    (folder/'verified.json').write_text(json.dumps({
+        'prompt': digest(issued), 'session': os.environ['CLAUDE_CODE_SESSION_ID']}), encoding='utf-8')
+    print('指示文の照合 合格')
+    return 0
+
+
+def collect(folder, token, session, answer):
+    """Accept the answer only from the session that passed the check on this instruction."""
+    try:
+        verified = json.loads((folder/'verified.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        verified = None
+    if (not isinstance(verified, dict) or not session or verified.get('session') != session
+            or verified.get('prompt') != digest((folder/'prompt.txt').read_text(encoding='utf-8'))):
+        raise ValueError('起動した担当が指示文の照合に合格した記録がありません')
+    text = answer if isinstance(answer, str) else ''
+    try:
+        result = json.loads(text[text.index('{'):text.rindex('}')+1])
+    except ValueError:
+        raise ValueError('通読の結果が JSON で返されていません') from None
+    if not isinstance(result, dict) or result.get('token') != token or not result.keys() <= FIELDS:
+        raise ValueError('通読の結果が、今回の指示文に対するものではありません')
+    if not isinstance(result.setdefault('summary', ''), str):
+        raise ValueError('通読の結果の summary は、文章で返してください')
+    for field in ('corrections', 'lines'):
+        values = result.setdefault(field, {})
+        if not isinstance(values, dict) or not all(
+                key.isdecimal() and str(int(key)) == key and isinstance(value, str)
+                for key, value in values.items()):
+            raise ValueError(f'通読の結果の {field} は、行番号ごとの文字列で返してください')
+    for field in ('join', 'break'):
+        values = result.setdefault(field, [])
+        if not isinstance(values, list) or not all(type(n) is int for n in values):
+            raise ValueError(f'通読の結果の {field} は、行番号の配列で返してください')
+    return result
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3 or sys.argv[1] != 'verify':
+        raise SystemExit('usage: local_reader.py verify FOLDER')
+    raise SystemExit(verify(sys.argv[2]))

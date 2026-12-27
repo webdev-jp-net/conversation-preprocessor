@@ -39,7 +39,7 @@ class ParticipantNamesTest(unittest.TestCase):
             path = folder / "output"
             path.mkdir()
             (path / "transcript.md").touch()
-            for names in (["鈴木さん"], ["鈴木一郎", "鈴木次郎"]):
+            for names in (["名前さん"], ["名前太郎", "名前次郎"]):
                 speakers = {name: [index] for index, name in enumerate(names)}
                 (path / "speakers.json").write_text(json.dumps(speakers), encoding="utf-8")
                 result = current_recording(folder)

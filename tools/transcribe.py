@@ -376,7 +376,7 @@ def complete(base, draft, dest, work, args):
             if checklist:
                 from local_review import review
                 checked = Path(temp)
-                summary = review(dest, checked, supplement, check=checklist.check)
+                summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary)
                 checklist.require('申し送りの消し忘れ確認')
             if checklist:
                 from local_quality_review import before_report

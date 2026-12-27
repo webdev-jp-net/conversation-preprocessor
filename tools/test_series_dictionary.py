@@ -30,10 +30,10 @@ class SeriesDictionaryTest(unittest.TestCase):
                 self.header + 'Sample SDK（補足説明）\tサンプルエスディケー\t技術\n',
                 self.header + 'Sample SDK\tサンプルエスディケー（要確認）\t技術\n',
                 self.header + 'Sample SDK\tサンプルエスディケー\t技術 ※暫定\n',
-                self.header + '山田\tやまだ\t人名\n',
+                self.header + '名前太郎\tやまだ\t人名\n',
                 self.header + 'API\tAPI\t技術\n',
                 self.header + 'Example API\tｴｸﾞｻﾞﾝﾌﾟﾙ\t技術\n',
-                self.header + '山田\tヤマだ\t人名\n',
+                self.header + '名前太郎\tヤマだ\t人名\n',
                 self.header + self.valid + 'Example API\tエグザンプルエーピーアイ\t技術\n',
             ):
                 with self.subTest(content=content):
@@ -50,7 +50,7 @@ class SeriesDictionaryTest(unittest.TestCase):
                 {'add': [], 'replace': [], 'metadata': '更新日'},
                 {'add': [], 'replace': [[['Sample SDK', 'サンプルエスディケー', '技術'],
                                         ['Sample SDK', 'サンプルエスディケー', '技術（確認済み）']]]},
-                {'add': [['山田', 'やまだ', '人名']], 'replace': []},
+                {'add': [['名前太郎', 'やまだ', '人名']], 'replace': []},
                 {'add': [['Example API', 'エグザンプルエーピーアイ', '技術']], 'replace': []},
             ]
             with patch('builtins.input', side_effect=[json.dumps(reply) for reply in replies]):

@@ -1,5 +1,6 @@
 import io
 import json
+from reader_double import play
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,8 +60,9 @@ class MaterialTest(unittest.TestCase):
         write_draft(self.draft,self.turns)
         (self.draft/'speakers.json').write_text('{}')
         replies = [{'join':[], 'break':[]},{'candidates':{'2':'別の読み'}},
-                   {'corrections':{}},{'read':True},{'summary':'会話'}]
-        with patch('builtins.input',side_effect=map(json.dumps,replies)),patch('sys.stdout',io.StringIO()) as out:
+                   {'corrections':{}}]
+        with patch('builtins.input',side_effect=map(json.dumps,replies)),patch('sys.stdout',io.StringIO()) as out, \
+                patch('local_reader.launch',play), patch('local_reader.ready'):
             review(self.draft,self.root,supplied(src))
         self.assertIn('別の読み',out.getvalue())
         self.assertEqual(rows(self.root/'transcript.jsonl'),self.turns)

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import transcribe
+import reader_double
 
 
 class TwoPassTest(unittest.TestCase):
@@ -25,10 +26,10 @@ class TwoPassTest(unittest.TestCase):
             write_draft(draft, turns)
             (draft/'speakers.json').write_text('{}')
             answers = [{'join':[3], 'break':[]}, {'join':[], 'break':[4]},
-                       {'corrections':{'3':''}}, {'corrections':{'3':'誤認識'}},
-                       {'read':True}, {'summary':'認識結果の確認'}]
-            with patch('builtins.input', side_effect=map(json.dumps, answers)):
-                self.assertEqual(review(draft, stage), '認識結果の確認')
+                       {'corrections':{'3':''}}, {'corrections':{'3':'誤認識'}}]
+            with patch('builtins.input', side_effect=map(json.dumps, answers)), \
+                    patch('local_reader.launch', reader_double.play), patch('local_reader.ready'):
+                self.assertEqual(review(draft, stage), '甲が進捗を話した')
             self.assertEqual(rows(draft/'transcript.jsonl'), turns)
             turns[1]['join_previous'] = True
             turns[2]['text'] = '誤認識'
@@ -51,15 +52,15 @@ class TwoPassTest(unittest.TestCase):
             (draft/'speakers.json').write_text('{}')
             answers = [{'join':[], 'break':[]} for _ in turns] + [
                 {'corrections':{'2':'先回り'}}, {'corrections':{}},
-                {'corrections':{'1':'そうですね。','2':'お見'}},
-                {'read':True}, {'read':True}, {'summary':'会話全体'}]
+                {'corrections':{'1':'そうですね。','2':'お見'}}]
             output = io.StringIO()
             with patch('local_review.pages', lambda items: pages(items, 1)), \
-                    patch('sys.stdout', output), patch('builtins.input', side_effect=map(json.dumps, answers)):
-                self.assertEqual(review(draft, stage), '会話全体')
+                    patch('sys.stdout', output), patch('builtins.input', side_effect=map(json.dumps, answers)), \
+                    patch('local_reader.launch', reader_double.play), patch('local_reader.ready'):
+                self.assertEqual(review(draft, stage), '甲が進捗を話した')
             self.assertIn('"check_boundary": true', output.getvalue())
-            self.assertIn('LOCAL_SUMMARY_CHECK OK', output.getvalue())
-            self.assertIn('お見合いですね。', output.getvalue())
+            self.assertIn('LOCAL_READER_SUMMARY', output.getvalue())
+            self.assertIn('お見合いですね。', (stage/'transcript.md').read_text())
             self.assertEqual([t['text'] for t in rows(stage/'transcript.jsonl')],
                              ['そうですね。','お見','合いですね。'])
 
@@ -93,11 +94,12 @@ class TwoPassTest(unittest.TestCase):
                        '--speaker-review']
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
             for option, edition, answers in [
-                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'read':True}, {'summary':'合成音声'}, {'issues':[]}]),
+                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'issues':[]}]),
                 ('--codex', '詳細版', [dict(phase='candidate',start=0,reactions=[]),
                      dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
                 data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])
-                result = subprocess.run(command+[option],input=data,capture_output=True,text=True,timeout=60)
+                result = subprocess.run(command+[option],input=data,capture_output=True,text=True,timeout=60,
+                                        env=reader_double.environment(td))
                 self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
                 self.assertIn('AUDIO_ONLY',result.stdout)
                 self.assertEqual((root/'output/edition.txt').read_text().strip(),edition)
@@ -157,9 +159,10 @@ class TwoPassTest(unittest.TestCase):
             output = root/'output'
             def run_review(*answers):
                 data = ''.join(json.dumps(answer)+'\n' for answer in answers)
-                return subprocess.run(command, input=data, capture_output=True, text=True)
-            finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}), dict(read=True),
-                      dict(summary='テスト会話'), dict(issues=[])]
+                return subprocess.run(command, input=data, capture_output=True, text=True,
+                                      env=reader_double.environment(td))
+            finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}),
+                      dict(issues=[])]
             first = run_review(*finish)
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'
@@ -167,7 +170,7 @@ class TwoPassTest(unittest.TestCase):
             second = run_review(dict(voices={'speaker_0':'田中'}), *finish)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)
-            self.assertEqual((output/'summary.txt').read_text().strip(), 'テスト会話')
+            self.assertEqual((output/'summary.txt').read_text().strip(), '甲が進捗を話した')
             self.assertNotEqual(run_review(*finish[:-1]).returncode, 0)
             self.assertIn('田中', transcript.read_text())
             self.assertNotIn('Loaded Haas', second.stderr)

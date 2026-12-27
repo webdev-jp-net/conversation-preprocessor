@@ -5,6 +5,7 @@ from review_pages import pages
 from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary, validate_notes
 from transcribe import norm
 from supplement import compare
+import local_reader
 
 
 def can_join(left, right):
@@ -26,13 +27,10 @@ def show(phase, items, start, end):
 
 def update(turns, reply, end, phase):
     """Validate the complete reply before changing any already displayed line."""
-    required = {'LOCAL_BOUNDARIES': {'join','break'}, 'LOCAL_TEXT': {'corrections'},
-                'LOCAL_SUMMARY_READ': {'read'}}[phase]
+    required = {'LOCAL_BOUNDARIES': {'join','break'}, 'LOCAL_TEXT': {'corrections'}}[phase]
     if not isinstance(reply,dict) or not required <= reply.keys() <= required | {
             'lines','join','break','corrections','notes'}:
         raise ValueError('応答の項目を確認してください')
-    if phase == 'LOCAL_SUMMARY_READ' and reply['read'] is not True:
-        raise ValueError('表示範囲を通読して read: true を送ってください')
     proposed: dict[int,dict] = {}
     for field in ('lines','corrections'):
         changes = reply.get(field,{})
@@ -104,6 +102,75 @@ def ask(phase, turns, end):
             print(phase,'再送してください',str(exc),flush=True)
 
 
+READER_ATTEMPTS = 3
+
+
+def read_through(turns, stage, dictionary=None):
+    """Dedicated readers grasp the meeting as its summary and correct the transcript in that light."""
+    summary = ''
+    for number, instruction in enumerate(local_reader.instructions(), 1):
+        summary = read_once(turns, stage/f'reader-{number}', instruction, dictionary, summary) or summary
+    return summary
+
+
+def read_once(turns, folder, instruction, dictionary=None, summary=''):
+    """Apply one reader's corrections and return the summary it was asked for."""
+    # The program hands over the instruction itself; nothing here waits on the reviewing agent.
+    prompt, token = local_reader.prepare(folder, turns, instruction, dictionary, summary)
+    print('LOCAL_READER_INSTRUCTION', json.dumps(instruction, ensure_ascii=False))
+    for attempt in range(1, READER_ATTEMPTS+1):
+        print(f'LOCAL_READER 専任の担当が全体を通読しています（{attempt}回目）', flush=True)
+        try:
+            session, answer = local_reader.launch(folder, prompt)
+            result = local_reader.collect(folder, token, session, answer)
+            if 'summary' in instruction:
+                result['summary'] = validate_summary(result['summary'])
+            break
+        except (ValueError, RuntimeError) as exc:
+            # Sent back: a fresh reader starts again from the same instruction.
+            print('LOCAL_READER 差し戻し', str(exc), flush=True)
+    else:
+        raise RuntimeError(f'全体の通読を{READER_ATTEMPTS}回差し戻しても完了できませんでした')
+    names = {t['speaker'] for t in turns if t.get('speaker')}
+    changes = [({'lines': {key: value}}, 'lines', [int(key)]) for key, value in result['lines'].items()]
+    # A word split over neighbouring lines is corrected on all of them or on none.
+    run: dict[str,str] = {}
+    for key in sorted(result['corrections'], key=int):
+        if run and int(key) != int(next(reversed(run))) + 1:
+            changes.append(({'corrections': run}, 'corrections', [int(k) for k in run]))
+            run = {}
+        run[key] = result['corrections'][key]
+    if run:
+        changes.append(({'corrections': run}, 'corrections', [int(k) for k in run]))
+    changes += [({'break': [n]}, 'break', [n]) for n in result['break']]
+    changes += [({'join': [n]}, 'join', [n]) for n in result['join']]
+    applied = dict.fromkeys(('lines','corrections','break','join'), 0)
+    rejected = []
+    for change, field, numbers in changes:
+        before = [(n, turns[n-1]['speaker'], turns[n-1]['text'], bool(turns[n-1].get('join_previous')))
+                  for n in numbers if 1 <= n <= len(turns)]
+        try:
+            if field == 'lines' and not set(change['lines'].values()) <= names:
+                raise ValueError('本文に出ている話者名を指定してください')
+            update(turns, {'corrections': {}, **change}, len(turns), 'LOCAL_TEXT')
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            rejected.append({'field': field, 'lines': numbers, 'reason': str(exc)})
+            continue
+        applied[field] += len(numbers)
+        for n, speaker, text, joined in before:
+            t = turns[n-1]
+            was, now = ((speaker, t['speaker']) if field == 'lines' else (text, t['text'])
+                        if field == 'corrections' else (joined, bool(t.get('join_previous'))))
+            if was != now:
+                print('LOCAL_READER_CHANGE', json.dumps(
+                    {'line': n, 'field': field, 'before': was, 'after': now}, ensure_ascii=False))
+    print('LOCAL_READER_APPLIED', json.dumps(applied, ensure_ascii=False))
+    print('LOCAL_READER_REJECTED', json.dumps(rejected, ensure_ascii=False), flush=True)
+    if result['summary']:
+        print('LOCAL_READER_SUMMARY', json.dumps(result['summary'], ensure_ascii=False), flush=True)
+    return result['summary']
+
+
 def blocks(turns):
     groups: list[list[int]] = []
     for n,t in enumerate(turns,1):
@@ -113,9 +180,11 @@ def blocks(turns):
     return groups
 
 
-def review(draft, stage, supplement=None, *, check=None):
+def review(draft, stage, supplement=None, *, check=None, dictionary=None):
     turns = rows(draft/'transcript.jsonl')
     anchors = json.loads((draft/'speakers.json').read_text())
+    # The read-through comes after the interactive passes; find out now whether it can run.
+    local_reader.ready()
     for left,right in zip(turns,turns[1:]):
         right.pop('join_previous', None)
         if (can_join(left,right) and right['start'] - left['end'] <= 0.5
@@ -140,62 +209,47 @@ def review(draft, stage, supplement=None, *, check=None):
         check('発言の区切りの修正反映')
 
     hints = compare(supplement,turns,stage)
-    for phase in ('LOCAL_TEXT','LOCAL_SUMMARY_READ'):
-        groups = blocks(turns)
-        def display(keys):
-            first = turns[keys[0]-1]
-            prior = turns[keys[0]-2] if keys[0] > 1 else None
-            parts = {str(n):turns[n-1]['text'] for n in keys}
-            text = ''.join(parts.values())
-            span = str(keys[0]) if len(keys)==1 else f'{keys[0]}-{keys[-1]}'
-            item = dict(line=span,speaker=first['speaker'],text=text)
-            handoff = {str(n): turns[n-1]['notes'] for n in keys if turns[n-1].get('notes')}
-            if handoff:
-                item['notes'] = handoff
-            if phase == 'LOCAL_TEXT':
-                if len(keys)>1:
-                    item['parts'] = parts
-                if (prior and prior['speaker'] != first['speaker'] and norm(prior['text'])
-                        and norm(text) and not prior['text'].rstrip().endswith(tuple('。！？!?'))):
-                    item['check_boundary'] = True
-                notes = {k:hints[k] for k in parts if k in hints}
-                if notes:
-                    item['candidates'] = notes
-            return json.dumps(item,ensure_ascii=False)
+    groups = blocks(turns)
+    def display(keys):
+        first = turns[keys[0]-1]
+        prior = turns[keys[0]-2] if keys[0] > 1 else None
+        parts = {str(n):turns[n-1]['text'] for n in keys}
+        text = ''.join(parts.values())
+        span = str(keys[0]) if len(keys)==1 else f'{keys[0]}-{keys[-1]}'
+        item = dict(line=span,speaker=first['speaker'],text=text)
+        handoff = {str(n): turns[n-1]['notes'] for n in keys if turns[n-1].get('notes')}
+        if handoff:
+            item['notes'] = handoff
+        if len(keys)>1:
+            item['parts'] = parts
+        if (prior and prior['speaker'] != first['speaker'] and norm(prior['text'])
+                and norm(text) and not prior['text'].rstrip().endswith(tuple('。！？!?'))):
+            item['check_boundary'] = True
+        notes = {k:hints[k] for k in parts if k in hints}
+        if notes:
+            item['candidates'] = notes
+        return json.dumps(item,ensure_ascii=False)
 
-        items = [display(keys) for keys in groups]
-        for start,end in pages(items):
-            show(phase,items,start,end)
-            if phase == 'LOCAL_TEXT':
-                print('原音なしでは判断できない箇所は notes に行番号ごとの申し送りを記録。'
-                      '例: {"corrections":{},"notes":{"35":[{"category":"本文・辞書",'
-                      '"detail":"原音で語句を確認する"}]}}', flush=True)
-            ask(phase,turns,groups[end-1][-1])
-            if end < len(groups):
-                # Only the last displayed block and the following boundary can
-                # affect the next page's context. Keep original line IDs stable.
-                last = groups[end-1][-1]
-                items[end-1] = display(blocks(turns[:last])[-1])
-                items[end] = display(groups[end])
+    items = [display(keys) for keys in groups]
+    for start,end in pages(items):
+        show('LOCAL_TEXT',items,start,end)
+        print('原音なしでは判断できない箇所は notes に行番号ごとの申し送りを記録。'
+              '例: {"corrections":{},"notes":{"35":[{"category":"本文・辞書",'
+              '"detail":"原音で語句を確認する"}]}}', flush=True)
+        ask('LOCAL_TEXT',turns,groups[end-1][-1])
+        if end < len(groups):
+            # Only the last displayed block and the following boundary can
+            # affect the next page's context. Keep original line IDs stable.
+            last = groups[end-1][-1]
+            items[end-1] = display(blocks(turns[:last])[-1])
+            items[end] = display(groups[end])
 
-        if check:
-            if phase == 'LOCAL_TEXT':
-                check('誤認識訂正のための全文通読')
-                check('誤認識の訂正反映')
-            else:
-                check('要約作成のための全文通読')
-
-    print('LOCAL_SUMMARY 全範囲の通読チェック完了。会議全体を200文字以内で要約してください。', flush=True)
-    while True:
-        try:
-            reply = json.loads(input())
-            if not isinstance(reply, dict) or reply.keys() != {'summary'}:
-                raise ValueError('会議全体の要約だけを送ってください')
-            summary = validate_summary(reply['summary'])
-            print(f'LOCAL_SUMMARY_CHECK OK ({len(summary)}/200文字)', flush=True)
-            break
-        except ValueError as exc:
-            print('LOCAL_SUMMARY 再送してください', str(exc), flush=True)
+    if check:
+        check('誤認識訂正のための全文通読')
+        check('誤認識の訂正反映')
+    summary = read_through(turns, stage, dictionary)
+    if check:
+        check('専任の担当による全体の通読')
 
     for t in turns:
         if t.get('speaker_hint'):
