@@ -15,16 +15,17 @@ def main():
     parser = argparse.ArgumentParser(description='通読改善: できあがった簡易版の全体を通読して直す')
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     recording = parser.parse_args().recording.resolve()
-    output, base = recording/'output', recording/'work/local-only/initial'
-    if not (output/'edition.txt').is_file() or (output/'edition.txt').read_text().strip() != '簡易版':
-        parser.error('簡易版の成果物を指定してください')
+    output = recording/'output'
+    if not (output/'metadata.json').is_file():
+        parser.error('文字起こしを指定してください')
+    base = recording/json.loads((output/'metadata.json').read_text())['initial']
     if not (base/'processing.json').is_file():
         parser.error('一次認識データがありません')
     try:
         local_reader.ready()
         with recording_lock(recording):
             version = output_version(output)
-            with tempfile.TemporaryDirectory(dir=recording/'work/local-only') as temp:
+            with tempfile.TemporaryDirectory(dir=base.parent) as temp:
                 draft = Path(temp)/'output'
                 shutil.copytree(output, draft)
                 turns = rows(draft/'transcript.jsonl')

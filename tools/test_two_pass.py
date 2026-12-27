@@ -95,14 +95,13 @@ class TwoPassTest(unittest.TestCase):
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
             for option, edition, answers in [
                 ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'issues':[]}]),
-                ('--codex', '詳細版', [dict(phase='candidate',start=0,reactions=[]),
-                     dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
+                ('--codex', '詳細版', [dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
                 data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])
                 result = subprocess.run(command+[option],input=data,capture_output=True,text=True,timeout=60,
                                         env=reader_double.environment(td))
                 self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
                 self.assertIn('AUDIO_ONLY',result.stdout)
-                self.assertEqual((root/'output/edition.txt').read_text().strip(),edition)
+                self.assertEqual(json.loads((root/'output/metadata.json').read_text())['audio_reviewed'], edition == '詳細版')
                 self.assertFalse((root/'output/screens').exists())
                 if option == '--local-only':
                     from local_checklist import STEPS
@@ -113,10 +112,8 @@ class TwoPassTest(unittest.TestCase):
                 if option == '--codex':
                     packets = {line.split(' ',1)[0]:json.loads(line.split(' ',1)[1])
                                for line in result.stdout.splitlines()
-                               if line.startswith(('CODEX_REACTIONS ', 'CODEX_MEDIA '))}
+                               if line.startswith('CODEX_MEDIA ')}
                     self.assertIsNone(packets['CODEX_MEDIA']['image'])
-                    self.assertEqual(packets['CODEX_REACTIONS']['frames'], [])
-                    self.assertNotIn('（うなずき）',packets['CODEX_REACTIONS']['labels'])
 
     def test_local_only(self):
         with tempfile.TemporaryDirectory() as td:
@@ -133,7 +130,7 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(list(work.iterdir()), [work/'local-only'])
             base = work/'local-only'
             output = work.parent/'output'
-            self.assertEqual((output/'edition.txt').read_text().strip(), '簡易版')
+            self.assertFalse(json.loads((output/'metadata.json').read_text())['audio_reviewed'])
             self.assertTrue((output/'transcript.md').is_file())
             lines = (base/'initial/transcript.jsonl').read_text().splitlines()
             self.assertTrue(lines)
@@ -146,7 +143,7 @@ class TwoPassTest(unittest.TestCase):
             promote = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),
                        str(base/'initial'), '--draft', str(base/'draft'), '--publish', str(output)]
             self.assertEqual(subprocess.run(promote).returncode, 2)
-            self.assertEqual((output/'edition.txt').read_text().strip(), '簡易版')
+            self.assertFalse(json.loads((output/'metadata.json').read_text())['audio_reviewed'])
 
     def test_speaker_review_reuses_recognition(self):
         with tempfile.TemporaryDirectory() as td:
@@ -194,7 +191,7 @@ class TwoPassTest(unittest.TestCase):
             before = snapshot()
             result = subprocess.run(command + ['--codex'], input='', capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('CODEX_REACTIONS', result.stdout)
+            self.assertNotIn('CODEX_REACTIONS', result.stdout)
             self.assertEqual(snapshot(), before)
             work = meeting/'work'
             check = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),

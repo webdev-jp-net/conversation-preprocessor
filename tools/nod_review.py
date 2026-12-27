@@ -209,11 +209,14 @@ def apply(base, output, folder, decisions, *, local_only=False):
             reactions.append(dict(start=start, end=end, speaker=name, text=label))
     turns = [turn for index, turn in enumerate(turns) if index not in removed]
     merge(turns, reactions, anchors)
-    if turns == original:
+    metadata = json.loads((output/'metadata.json').read_text())
+    if turns == original and metadata['reactions_reviewed']:
         return 0
+    metadata['reactions_reviewed'] = True
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         stage = Path(temporary)/'output'
         shutil.copytree(output, stage)
+        save(stage/'metadata.json', metadata)
         write_draft(stage, turns)
         code = gate(base, stage, local_only=local_only)
         if code:
@@ -238,12 +241,9 @@ def main():
     output = recording/'output'
     folder = recording/'work/nod-review'
     try:
-        edition = (output/'edition.txt').read_text().strip()
-        if edition not in ('簡易版', '詳細版'):
-            raise ValueError('公開済みの簡易版または詳細版が必要です')
-        local_only = edition == '簡易版'
-        work = recording/'work'
-        base = (work/'local-only' if local_only else work)/'initial'
+        metadata = json.loads((output/'metadata.json').read_text())
+        base = recording/metadata['initial']
+        local_only = base.parent.name == 'local-only'
         if not has_video(base):
             raise ValueError('映像付きの録画が必要です')
         if args.prepare:

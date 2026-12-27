@@ -313,7 +313,8 @@ def inherit_local(work, video, args):
     from quality import gate
     source = work/'local-only/initial'
     output = work.parent/'output'
-    if not (output/'edition.txt').is_file() or (output/'edition.txt').read_text().strip() != '簡易版':
+    metadata = output/'metadata.json'
+    if not metadata.is_file() or work.parent/json.loads(metadata.read_text())['initial'] != source:
         return False
     if not (source/'processing.json').is_file() or (work/'draft').exists():
         return False

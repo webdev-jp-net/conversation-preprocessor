@@ -25,7 +25,7 @@ class NodReviewTest(unittest.TestCase):
             (10, '甲', '遠い話です。'), (100, '甲', '進めます。'), (104, '乙', 'いいね。'), (400, '甲', '終わります。'))]
         write_draft(self.output, turns)
         (self.output/'speakers.json').write_text(json.dumps({'甲': [], '乙': []}))
-        (self.output/'edition.txt').write_text('簡易版')
+        (self.output/'metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial', audio_reviewed=False, reactions_reviewed=False)))
         (self.folder/'candidates.json').write_text(json.dumps(dict(source=source_key(info), candidates=[
             dict(id=1, start=104, end=107), dict(id=2, start=105, end=109), dict(id=3, start=300, end=303)])))
         self.found = [dict(id=1, movements=[dict(speaker='乙', start=105.5, end=106.2)]),

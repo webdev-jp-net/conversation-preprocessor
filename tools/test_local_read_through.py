@@ -24,7 +24,7 @@ class LocalReadThroughTest(unittest.TestCase):
         write_draft(self.output, [dict(start=0, end=1, speaker='甲', text='ご認識です。'),
                                   dict(start=1, end=2, speaker='乙', text='はい。')])
         (self.output/'speakers.json').write_text('{"甲":[0.5],"乙":[1.5]}')
-        (self.output/'edition.txt').write_text('簡易版\n')
+        (self.output/'metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial', audio_reviewed=False, reactions_reviewed=False)))
         (self.output/'summary.txt').write_text('要約\n')
 
     def run_command(self, reader, code=0):

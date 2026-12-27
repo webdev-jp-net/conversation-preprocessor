@@ -418,9 +418,9 @@ def main():
         parser.error('--max-rounds は1以上を指定してください')
     recording = args.recording.resolve()
     output = recording/'output'
-    base = recording/'work/local-only/initial'
-    if not (output/'edition.txt').is_file() or (output/'edition.txt').read_text().strip() != '簡易版':
-        parser.error('簡易版の成果物を指定してください')
+    if not (output/'metadata.json').is_file():
+        parser.error('文字起こしを指定してください')
+    base = recording/json.loads((output/'metadata.json').read_text())['initial']
     if not (base/'processing.json').is_file():
         parser.error('一次認識データがありません')
     try:
@@ -428,7 +428,7 @@ def main():
             version = output_version(output)
             show_plan()
             read_dictionary(recording.parent/'dictionary.tsv')
-            with tempfile.TemporaryDirectory(dir=recording/'work/local-only') as temp:
+            with tempfile.TemporaryDirectory(dir=base.parent) as temp:
                 draft = Path(temp)/'output'
                 shutil.copytree(output, draft)
                 code = before_report(base, draft, always=True, max_rounds=args.max_rounds)

@@ -385,7 +385,7 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
     if kind == 'draft':
         files.remove('summary.txt')
     else:
-        files.add('edition.txt')
+        files.add('metadata.json')
     for entry in dest.rglob('*'):
         relative = entry.relative_to(dest)
         if entry.is_symlink():
@@ -482,7 +482,16 @@ def publish(base, draft, dest, edition, summary=None):
         if summary:
             summary = " ".join(summary.split())
             (stage/"summary.txt").write_text(summary + "\n", encoding="utf-8")
-        (stage/"edition.txt").write_text(edition + "\n", encoding="utf-8")
+        recording = dest.parent
+        metadata_file = dest/'metadata.json'
+        metadata = json.loads(metadata_file.read_text()) if metadata_file.is_file() else {
+            'audio_reviewed': False,
+            'reactions_reviewed': False,
+        }
+        metadata['initial'] = str(base.relative_to(recording))
+        if edition == '詳細版':
+            metadata['audio_reviewed'] = True
+        save(stage/'metadata.json', metadata)
         install_release(stage, dest)
 
 
