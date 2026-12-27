@@ -1,4 +1,4 @@
-"""うなずき検出。候補映像を生成し、確認担当が採用したうなずきを反映する。"""
+"""うなずき検出。映像から動きを洗い出し、周辺の会話と突き合わせて採用したものを反映する。"""
 import argparse
 import hashlib
 import json
@@ -14,6 +14,7 @@ from transcribe import has_video, save
 
 FPS = 10
 CONTEXT = 1.5
+SURROUNDINGS = 60
 NOD = '（うなずき）'
 
 
@@ -91,32 +92,85 @@ def prepare(info, folder):
         save(folder/'candidates.json', dict(source=identity, candidates=items))
 
 
-def apply(base, output, manifest, decisions, *, local_only=False):
-    packet = json.loads(manifest.read_text())
+def load_candidates(base, folder):
+    packet = json.loads((folder/'candidates.json').read_text())
     info = json.loads((base/'processing.json').read_text())
     if packet.get('source') != source_key(info):
         raise ValueError('候補を作成した録画元を確認できません。候補を作り直してください')
-    snapshot = digest(output)
+    return packet
+
+
+def by_id(entries, ids, label):
+    found = {entry['id']: entry for entry in entries}
+    if len(found) != len(entries) or found.keys() != set(ids):
+        raise ValueError(f'すべての{label}を1回ずつ指定してください')
+    return found
+
+
+def scenes(movements, turns):
+    """動きの周辺の会話を並べる。範囲が重なる動きは1つの場面にまとめる。"""
+    groups = []
+    for item in movements:
+        if groups and item['start']-SURROUNDINGS <= groups[-1][-1]['end']+SURROUNDINGS:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    result = []
+    for group in groups:
+        start = group[0]['start']-SURROUNDINGS
+        end = max(item['end'] for item in group)+SURROUNDINGS
+        talk = [dict(start=t['start'], end=t['end'], speaker=t['speaker'], text=t['text'])
+                for t in turns if t['end'] > start and t['start'] < end
+                and not (t.get('reaction') and t['text'] == NOD)]
+        marks = [dict(start=item['start'], end=item['end'], speaker=item['speaker'],
+                      movement=item['id']) for item in group]
+        result.append(sorted(talk+marks, key=lambda row: row['start']))
+    return result
+
+
+def match(base, output, folder, findings):
+    """1周目で挙げた動きをすべて残し、2周目で読む場面を作る。"""
+    packet = load_candidates(base, folder)
+    names = json.loads((output/'speakers.json').read_text())
     items = {item['id']: item for item in packet['candidates']}
+    movements = []
+    for ident, finding in by_id(findings, items, '候補').items():
+        for found in finding['movements']:
+            start, end, name = found['start'], found['end'], found['speaker']
+            if name not in names or not items[ident]['start'] <= start < end <= items[ident]['end']:
+                raise ValueError(f'候補 {ident} の動きには話者名と候補内の録画時刻が必要です')
+            movements.append(dict(start=start, end=end, speaker=name))
+    unique: list[dict] = []
+    for item in sorted(movements, key=lambda row: row['start']):
+        same = next((u for u in unique if u['speaker'] == item['speaker']
+                     and item['start'] < u['end']), None)
+        if same:
+            same['end'] = max(same['end'], item['end'])
+        else:
+            unique.append(item)
+    for number, item in enumerate(unique, 1):
+        item['id'] = number
+    save(folder/'movements.json', dict(source=packet['source'], movements=unique,
+                                       scenes=scenes(unique, rows(output/'transcript.jsonl'))))
+
+
+def apply(base, output, folder, decisions, *, local_only=False):
+    source = load_candidates(base, folder)['source']
+    packet = json.loads((folder/'movements.json').read_text())
+    if packet['source'] != source:
+        raise ValueError('動きを洗い出した録画元が異なります。1周目からやり直してください')
+    snapshot = digest(output)
+    items = {item['id']: item for item in packet['movements']}
     anchors = json.loads((output/'speakers.json').read_text())
     reactions = []
-    seen = set()
-    for decision in decisions:
-        ident = decision['id']
-        if ident not in items or ident in seen:
-            raise ValueError('候補 ID が不正または重複しています')
-        seen.add(ident)
-        if decision.get('accepted') is False:
-            continue
-        item = items[ident]
-        start, end = decision['start'], decision['end']
-        name = decision['speaker']
-        if (decision.get('accepted') is not True or name not in anchors
-                or not item['start'] <= start < end <= item['end']):
-            raise ValueError('採用には確認した話者名と候補内の録画時刻が必要です')
-        reactions.append(dict(start=start, end=end, speaker=name, text=NOD))
-    if seen != items.keys():
-        raise ValueError('すべての候補に採否を指定してください')
+    for ident, decision in by_id(decisions, items, '動き').items():
+        if type(decision.get('accepted')) is not bool:
+            raise ValueError('採否は true か false で指定してください')
+        if decision['accepted']:
+            item = items[ident]
+            if item['speaker'] not in anchors:
+                raise ValueError('話者名が現在の文字起こしにありません')
+            reactions.append(dict(start=item['start'], end=item['end'], speaker=item['speaker'], text=NOD))
     turns = rows(output/'transcript.jsonl')
     original_count = len(turns)
     merge(turns, reactions, anchors)
@@ -140,8 +194,10 @@ def main():
     parser.add_argument('recording', type=Path, help='source と output を含む録画ディレクトリ')
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument('--prepare', action='store_true', help='頭の上下動から候補を抽出し、確認用の短い映像を生成する')
+    operation.add_argument('--match', type=Path, metavar='MOVEMENTS_JSON',
+                           help='1周目で映像から挙げた動きを読み込み、周辺の会話と並べる')
     operation.add_argument('--apply', type=Path, metavar='DECISIONS_JSON',
-                           help='確認担当の採否を読み込み、採用したうなずきを反映する')
+                           help='2周目の採否を読み込み、採用したうなずきを反映する')
     args = parser.parse_args()
     recording = args.recording.resolve()
     output = recording/'output'
@@ -159,7 +215,11 @@ def main():
             prepare(json.loads((base/'processing.json').read_text()), folder)
             print(folder/'candidates.json')
             return 0
-        return apply(base, output, folder/'candidates.json', json.loads(args.apply.read_text()),
+        if args.match:
+            match(base, output, folder, json.loads(args.match.read_text()))
+            print(folder/'movements.json')
+            return 0
+        return apply(base, output, folder, json.loads(args.apply.read_text()),
                      local_only=local_only)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
