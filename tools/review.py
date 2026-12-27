@@ -68,7 +68,7 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
     selected={i:t for i,t in enumerate(turns,1) if t['start']<b and t['end']>a}
     pending=set(targets(issues,turns))
     sound=folder/'audio.wav'
-    video = has_video(base)
+    video = not info.get("audio_only") and has_video(base)
     frame=folder/'frame.jpg'
     dialogue = None
     original = playback(base,[(a,b)])
@@ -84,7 +84,7 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
             if not frame.exists():
                 raise RuntimeError('映像フレームなし')
         packet=dict(start=a,end=b,audio=str(sound),image=str(frame) if video else None,slow=False,enhanced=enhanced,
-                    turns={i:[t['start'],t['end'],t['speaker'],t['text'],t['flags']] for i,t in selected.items()},
+                    turns={i:[t['start'],t['end'],t['speaker'],t['text'],t.get('flags', [])] for i,t in selected.items()},
                     segments={i:t.get('segment') for i,t in selected.items() if not t.get('reaction')},
                     speaker_hints={i:t['speaker_hint'] for i,t in selected.items() if t.get('speaker_hint')},
                     candidates={i:list(dict.fromkeys(v['text'] for v in t.get('alternatives',[]) if v['text']))
@@ -234,6 +234,21 @@ def final_review(draft, turns, info, folder):
     raise RuntimeError('最終通読が中断されました')
 
 
+def restore_notes(turns, handoff):
+    for old in handoff:
+        speech = [t for t in turns if not t.get('reaction')]
+        if not speech:
+            raise ValueError('申し送りに対応する発話がありません')
+        turn = max(speech, key=lambda t: (
+            min(old['end'], t['end']) - max(old['start'], t['start']),
+            -abs(old['start'] - t['start'])))
+        notes = list(turn.get('notes', []))
+        for note in old['notes']:
+            if note not in notes:
+                notes.append(note)
+        turn['notes'] = notes
+
+
 def finish(base, draft, work, reference, *, scan_reactions=False, supplement=None):
     info=json.loads((base/'processing.json').read_text())
     info['audio_only'] = not has_video(base)
@@ -291,18 +306,7 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
             draft=checkpoint()
     queue.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
-        for old in handoff:
-            speech = [t for t in turns if not t.get('reaction')]
-            if not speech:
-                raise ValueError('申し送りに対応する発話がありません')
-            turn = max(speech, key=lambda t: (
-                min(old['end'], t['end']) - max(old['start'], t['start']),
-                -abs(old['start'] - t['start'])))
-            notes = list(turn.get('notes', []))
-            for note in old['notes']:
-                if note not in notes:
-                    notes.append(note)
-            turn['notes'] = notes
+        restore_notes(turns, handoff)
         if handoff or draft == previous:
             # The published folder cannot be the source of its own replacement.
             draft = checkpoint()

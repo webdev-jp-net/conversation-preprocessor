@@ -392,6 +392,7 @@ def before_report(base, draft, reference=None, *, always=False, max_rounds=MAX_R
 @contextmanager
 def recording_lock(recording):
     lock_path = recording/'work/local-only/quality-review.lock'
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open('a') as stream:
         try:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
