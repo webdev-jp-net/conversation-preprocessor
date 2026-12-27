@@ -1,4 +1,4 @@
-"""うなずき検出。映像から動きを洗い出し、周辺の会話と突き合わせて採用したものを反映する。"""
+"""リアクション判定。映像で拾った動きと既存の反応を会話と照合し、本文に反映する。"""
 import argparse
 import hashlib
 import json
@@ -9,7 +9,7 @@ import tempfile
 
 from drive_media import media
 from quality import gate, install_release, rows, write_draft
-from reactions import merge
+from reactions import REACTIONS, merge
 from transcribe import has_video, save
 
 FPS = 10
@@ -62,7 +62,15 @@ def source_key(info):
     return key
 
 
-def prepare(info, folder):
+def recorded_reactions(turns):
+    for index, turn in enumerate(turns):
+        for label in REACTIONS:
+            if label in turn['text']:
+                yield dict(row=index, text=label, start=turn['start'],
+                           end=turn['end'], speaker=turn['speaker'])
+
+
+def prepare(info, folder, turns=()):
     identity = source_key(info)
     source = media(info['source'])
     folder.mkdir(parents=True, exist_ok=True)
@@ -79,7 +87,9 @@ def prepare(info, folder):
             if video.wait():
                 raise ValueError('映像を読み取れません')
         items = []
-        for index, (first, last) in enumerate(candidates(angles.splitlines()), 1):
+        spans = set(candidates(angles.splitlines()))
+        spans.update((item['start'], item['end']) for item in recorded_reactions(turns))
+        for index, (first, last) in enumerate(sorted(spans), 1):
             start = max(0, first-CONTEXT)
             end = min(info['duration'], last+CONTEXT)
             clip = f'nod-{index:05d}.mp4'
@@ -123,7 +133,7 @@ def scenes(movements, turns):
                 for t in turns if t['end'] > start and t['start'] < end
                 and not (t.get('reaction') and t['text'] == NOD)]
         marks = [dict(start=item['start'], end=item['end'], speaker=item['speaker'],
-                      movement=item['id']) for item in group]
+                      movement=item['id'], **({'label': item['text']} if 'text' in item else {})) for item in group]
         result.append(sorted(talk+marks, key=lambda row: row['start']))
     return result
 
@@ -137,21 +147,30 @@ def match(base, output, folder, findings):
     for ident, finding in by_id(findings, items, '候補').items():
         for found in finding['movements']:
             start, end, name = found['start'], found['end'], found['speaker']
-            if name not in names or not items[ident]['start'] <= start < end <= items[ident]['end']:
+            if (name and name not in names) or not items[ident]['start'] <= start < end <= items[ident]['end']:
                 raise ValueError(f'候補 {ident} の動きには話者名と候補内の録画時刻が必要です')
+            label = found.get('text')
+            if label is not None and label not in REACTIONS:
+                raise ValueError('反応の表記が不明です')
             movements.append(dict(start=start, end=end, speaker=name))
+            if label:
+                movements[-1]['text'] = label
     unique: list[dict] = []
     for item in sorted(movements, key=lambda row: row['start']):
         same = next((u for u in unique if u['speaker'] == item['speaker']
-                     and item['start'] < u['end']), None)
+                     and u.get('text') == item.get('text') and item['start'] < u['end']), None)
         if same:
             same['end'] = max(same['end'], item['end'])
         else:
             unique.append(item)
+    snapshot = digest(output)
+    turns = rows(output/'transcript.jsonl')
+    unique.extend(recorded_reactions(turns))
+    unique.sort(key=lambda item: item['start'])
     for number, item in enumerate(unique, 1):
         item['id'] = number
     save(folder/'movements.json', dict(source=packet['source'], movements=unique,
-                                       scenes=scenes(unique, rows(output/'transcript.jsonl'))))
+                                       snapshot=snapshot, scenes=scenes(unique, turns)))
 
 
 def apply(base, output, folder, decisions, *, local_only=False):
@@ -160,21 +179,37 @@ def apply(base, output, folder, decisions, *, local_only=False):
     if packet['source'] != source:
         raise ValueError('動きを洗い出した録画元が異なります。1周目からやり直してください')
     snapshot = digest(output)
+    if packet.get('snapshot', snapshot) != snapshot:
+        raise ValueError('文字起こしが更新されました。--match を再実行してください')
+    turns = rows(output/'transcript.jsonl')
+    original = [turn.copy() for turn in turns]
+    removed = set()
     items = {item['id']: item for item in packet['movements']}
     anchors = json.loads((output/'speakers.json').read_text())
     reactions = []
     for ident, decision in by_id(decisions, items, '動き').items():
         if type(decision.get('accepted')) is not bool:
             raise ValueError('採否は true か false で指定してください')
+        item = items[ident]
+        label = decision.get('text', item.get('text', NOD))
+        name = decision.get('speaker', item['speaker'])
+        start = decision.get('start', item['start'])
+        end = decision.get('end', item['end'])
+        if 'row' in item:
+            if decision['accepted'] and (label, name, start, end) == (
+                    item['text'], item['speaker'], item['start'], item['end']):
+                continue
+            index = item['row']
+            turns[index]['text'] = turns[index]['text'].replace(item['text'], '').strip()
+            if not turns[index]['text']:
+                removed.add(index)
         if decision['accepted']:
-            item = items[ident]
-            if item['speaker'] not in anchors:
-                raise ValueError('話者名が現在の文字起こしにありません')
-            reactions.append(dict(start=item['start'], end=item['end'], speaker=item['speaker'], text=NOD))
-    turns = rows(output/'transcript.jsonl')
-    original_count = len(turns)
+            if label not in REACTIONS or (name and name not in anchors) or not 0 <= start < end:
+                raise ValueError('反応の表記、話者、時刻を確認してください')
+            reactions.append(dict(start=start, end=end, speaker=name, text=label))
+    turns = [turn for index, turn in enumerate(turns) if index not in removed]
     merge(turns, reactions, anchors)
-    if len(turns) == original_count:
+    if turns == original:
         return 0
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         stage = Path(temporary)/'output'
@@ -193,11 +228,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='source と output を含む録画ディレクトリ')
     operation = parser.add_mutually_exclusive_group(required=True)
-    operation.add_argument('--prepare', action='store_true', help='頭の上下動から候補を抽出し、確認用の短い映像を生成する')
+    operation.add_argument('--prepare', action='store_true', help='頭の上下動と本文の反応から確認用映像を生成する')
     operation.add_argument('--match', type=Path, metavar='MOVEMENTS_JSON',
                            help='1周目で映像から挙げた動きを読み込み、周辺の会話と並べる')
     operation.add_argument('--apply', type=Path, metavar='DECISIONS_JSON',
-                           help='2周目の採否を読み込み、採用したうなずきを反映する')
+                           help='2周目の採否・訂正を文字起こしに反映する')
     args = parser.parse_args()
     recording = args.recording.resolve()
     output = recording/'output'
@@ -212,7 +247,8 @@ def main():
         if not has_video(base):
             raise ValueError('映像付きの録画が必要です')
         if args.prepare:
-            prepare(json.loads((base/'processing.json').read_text()), folder)
+            prepare(json.loads((base/'processing.json').read_text()), folder,
+                    rows(output/'transcript.jsonl'))
             print(folder/'candidates.json')
             return 0
         if args.match:

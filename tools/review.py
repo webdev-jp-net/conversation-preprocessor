@@ -11,7 +11,7 @@ from supplement import compare
 from improve import targets, write_draft
 from quality import gate, publish as install_output, install_tree, check, rows, review_notes, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
-from reactions import REACTIONS, collect, merge
+from reactions import REACTIONS
 from transcribe import AUDIO_JOIN, save, union, has_video
 
 
@@ -253,9 +253,6 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
             install_tree(stage, work/'draft', 'draft')
         return work/'draft'
 
-    if scan_reactions:
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            collect(base, info, work, Path(tmp), turns)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         hints = compare(supplement, turns, Path(tmp))
         if hints:
@@ -293,13 +290,6 @@ def finish(base, draft, work, reference, *, scan_reactions=False, supplement=Non
             anchors.update(answer.get('anchors',{}))
             draft=checkpoint()
     queue.unlink(missing_ok=True)
-    if scan_reactions:
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            reactions = collect(base, info, work, Path(tmp), turns, confirm=True)
-        before = len(turns), len(anchors)
-        merge(turns, reactions, anchors)
-        if (len(turns), len(anchors)) != before:
-            draft=checkpoint()
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         for old in handoff:
             speech = [t for t in turns if not t.get('reaction')]
