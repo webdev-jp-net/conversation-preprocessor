@@ -157,19 +157,19 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'
             self.assertIn('speaker_0', transcript.read_text())
-            second = run_review(dict(voices={'speaker_0':'田中'}), *finish)
+            second = run_review(dict(voices={'speaker_0':'名前次郎'}), *finish)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)
             self.assertEqual((output/'summary.txt').read_text().strip(), '甲が進捗を話した')
             self.assertEqual(json.loads((output/'metadata.json').read_text())['screen_share'], 'none')
             self.assertNotEqual(run_review(*finish[:-1]).returncode, 0)
-            self.assertIn('田中', transcript.read_text())
+            self.assertIn('名前次郎', transcript.read_text())
             self.assertNotIn('Loaded Haas', second.stderr)
-            self.assertIn('田中', transcript.read_text())
-            self.assertEqual(json.loads((output/'speakers.json').read_text()), {'田中':[]})
-            interrupted = run_review(dict(voices={'speaker_0':'佐藤'}))
+            self.assertIn('名前次郎', transcript.read_text())
+            self.assertEqual(json.loads((output/'speakers.json').read_text()), {'名前次郎':[]})
+            interrupted = run_review(dict(voices={'speaker_0':'名前太郎'}))
             self.assertNotEqual(interrupted.returncode, 0)
-            self.assertIn('田中', transcript.read_text())
+            self.assertIn('名前次郎', transcript.read_text())
 
     def test_interrupted_review_cannot_publish_from_cli(self):
         with tempfile.TemporaryDirectory() as td:

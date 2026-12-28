@@ -12,7 +12,7 @@ import test_quality
 from transcribe import spoken
 
 
-def mark(kind, start, speaker='佐藤'):
+def mark(kind, start, speaker='名前太郎'):
     return dict(start=start, end=start+.1, speaker=speaker, text=SHARE_TEXT[kind], share=kind, flags=[])
 
 
@@ -37,17 +37,17 @@ class ShareMarksTest(unittest.TestCase):
                 self.assertIn('画面共有の印の不正', self.issues())
 
     def test_render_names_the_sharer_and_never_joins_across(self):
-        turns = [dict(start=0, end=1, speaker='佐藤', text='技'), mark('start', 1),
-                 dict(start=2, end=3, speaker='佐藤', text='術', join_previous=True)]
+        turns = [dict(start=0, end=1, speaker='名前太郎', text='技'), mark('start', 1),
+                 dict(start=2, end=3, speaker='名前太郎', text='術', join_previous=True)]
         md, srt = render(turns)
-        self.assertIn('**00:00:01**  \n［画面共有開始：佐藤］', md)
-        self.assertIn('\n［画面共有開始：佐藤］\n', srt)
+        self.assertIn('**00:00:01**  \n［画面共有開始：名前太郎］', md)
+        self.assertIn('\n［画面共有開始：名前太郎］\n', srt)
         self.assertNotIn('技術', md)
-        self.assertEqual(md.count('［画面共有開始：佐藤］'), 1)
+        self.assertEqual(md.count('［画面共有開始：名前太郎］'), 1)
 
     def test_render_still_joins_speech_after_a_reaction(self):
-        md, _ = render([dict(start=0, end=1, speaker='佐藤', text='（うなずき）', reaction=True),
-                        dict(start=2, end=3, speaker='佐藤', text='します。', join_previous=True)])
+        md, _ = render([dict(start=0, end=1, speaker='名前太郎', text='（うなずき）', reaction=True),
+                        dict(start=2, end=3, speaker='名前太郎', text='します。', join_previous=True)])
         self.assertIn('（うなずき）します。', md)
 
     def test_corrections_cannot_rewrite_a_mark(self):

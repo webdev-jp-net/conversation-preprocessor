@@ -13,8 +13,8 @@
 画面共有の開始と終了を、発話データ `transcript.jsonl` に独立した行で記録する。
 
 ```json
-{"start": 32.0, "end": 32.1, "speaker": "佐藤", "text": "［画面共有開始］", "share": "start", "flags": []}
-{"start": 5528.1, "end": 5528.2, "speaker": "佐藤", "text": "［画面共有終了］", "share": "end", "flags": []}
+{"start": 60.0, "end": 60.1, "speaker": "名前太郎", "text": "［画面共有開始］", "share": "start", "flags": []}
+{"start": 600.0, "end": 600.1, "speaker": "名前太郎", "text": "［画面共有終了］", "share": "end", "flags": []}
 ```
 
 `share` は開始が `start`、終了が `end`。`segment` と `reaction` は付けない。
@@ -22,8 +22,8 @@
 本文 `transcript.md` では時刻の下に、字幕 `transcript.srt` では字幕の文として、共有した人の名前を添えて表示する。
 
 ```text
-**00:00:32**  
-［画面共有開始：佐藤］
+**00:01:00**  
+［画面共有開始：名前太郎］
 ```
 
 - 開始と終了で1組とする。同時に共有中になるのは1つだけで、開始と終了は必ず交互に並ぶ。
