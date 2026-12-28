@@ -93,29 +93,21 @@ class TwoPassTest(unittest.TestCase):
             command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(audio),
                        '--speaker-review']
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
-            for option, edition, answers in [
-                ('--local-only', '簡易版', [{'join':[], 'break':[]}, {'corrections':{}}, {'issues':[]}]),
-                ('--codex', '詳細版', [dict(done=True,listen=[1]),dict(heard=True,start=0.074),dict(done=True)])]:
-                data = ''.join(json.dumps(a)+'\n' for a in [dict(done=True), *answers])
-                result = subprocess.run(command+[option],input=data,capture_output=True,text=True,timeout=60,
-                                        env=reader_double.environment(td))
-                self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
-                self.assertIn('AUDIO_ONLY',result.stdout)
-                self.assertEqual(json.loads((root/'output/metadata.json').read_text())['audio_reviewed'], edition == '詳細版')
-                self.assertFalse((root/'output/screens').exists())
-                if option == '--local-only':
-                    from local_checklist import STEPS
-                    checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
-                               for line in result.stdout.splitlines()
-                               if line.startswith('LOCAL_CHECKLIST - [x] ')]
-                    expected = [step + ('（該当なし）' if step == '画面共有の判定' else '') for step in STEPS[:-1]]
-                    self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
-                    self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
-                if option == '--codex':
-                    packets = {line.split(' ',1)[0]:json.loads(line.split(' ',1)[1])
-                               for line in result.stdout.splitlines()
-                               if line.startswith('CODEX_MEDIA ')}
-                    self.assertIsNone(packets['CODEX_MEDIA']['image'])
+            answers = [dict(done=True), {'join': [], 'break': []}, {'corrections': {}}, {'issues': []}]
+            data = ''.join(json.dumps(answer)+'\n' for answer in answers)
+            result = subprocess.run(command+['--local-only'], input=data, capture_output=True,
+                                    text=True, timeout=60, env=reader_double.environment(td))
+            self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
+            self.assertIn('AUDIO_ONLY', result.stdout)
+            self.assertFalse(json.loads((root/'output/metadata.json').read_text())['audio_reviewed'])
+            self.assertFalse((root/'output/screens').exists())
+            from local_checklist import STEPS
+            checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
+                       for line in result.stdout.splitlines()
+                       if line.startswith('LOCAL_CHECKLIST - [x] ')]
+            expected = [step + ('（該当なし）' if step == '画面共有の判定' else '') for step in STEPS[:-1]]
+            self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
+            self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
 
     def test_local_only(self):
         with tempfile.TemporaryDirectory() as td:
@@ -141,7 +133,6 @@ class TwoPassTest(unittest.TestCase):
                 self.assertEqual([c['model'] for c in row['candidates']], [transcribe.DIALOGUE])
                 self.assertEqual([c['condition'] for c in row['candidates']], ['raw'])
                 self.assertEqual(row['text'], row['candidates'][0]['text'])
-            self.assertEqual(subprocess.run(command+['--codex']).returncode, 2)
             promote = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),
                        str(base/'initial'), '--draft', str(base/'draft'), '--publish', str(output)]
             self.assertEqual(subprocess.run(promote).returncode, 2)
@@ -192,15 +183,10 @@ class TwoPassTest(unittest.TestCase):
             def snapshot():
                 return {p.name: p.read_bytes() for p in output.iterdir()}
             before = snapshot()
-            result = subprocess.run(command + ['--codex'], input='', capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn('CODEX_REACTIONS', result.stdout)
-            self.assertEqual(snapshot(), before)
-            work = meeting/'work'
-            check = [sys.executable, str(transcribe.ROOT/'tools/quality.py'),
-                     str(work/'initial'), '--draft', str(work/'draft')]
-            subprocess.run(check, check=True)
-            self.assertEqual(subprocess.run(check + ['--publish', str(output)]).returncode, 2)
+            review = [sys.executable, str(transcribe.ROOT/'tools/audio_review.py'), str(meeting), '--listen', '1']
+            result = subprocess.run(review, input='', capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('CODEX_MEDIA', result.stdout)
             self.assertEqual(snapshot(), before)
 
     def test_default_skips_enhancement(self):

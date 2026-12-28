@@ -312,46 +312,6 @@ def refresh_source(base, args):
             raise
 
 
-def inherit_local(work, video, args):
-    import shutil
-    from quality import gate
-    source = work/'local-only/initial'
-    output = work.parent/'output'
-    metadata = output/'metadata.json'
-    if not metadata.is_file() or work.parent/json.loads(metadata.read_text())['initial'] != source:
-        return False
-    if not (source/'processing.json').is_file() or (work/'draft').exists():
-        return False
-    log = json.loads((source/'processing.json').read_text())
-    info = json.loads((source/'evidence/source.json').read_text())
-    tracks = [s['index'] for s in info['streams'] if s['codec_type'] == 'audio']
-    stat = video.stat()
-    if (log.get('source') != str(video) or log.get('source_stat') != [stat.st_size, stat.st_mtime_ns]
-            or log.get('models') != [DIALOGUE] or log.get('track') != tracks[args.track]
-            or log.get('status') != 'complete' or log.get('edition') != '簡易版'):
-        return False
-    if gate(source, output, args.reference, local_only=True):
-        raise RuntimeError('簡易版と一次認識の対応を確認してください')
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        stage = Path(tmp)/'initial'
-        shutil.copytree(source, stage)
-        log.pop('edition')
-        log['inherited_local'] = True
-        save(stage/'processing.json', log)
-        base = work/'initial'
-        old = Path(tmp)/'previous'
-        if base.exists():
-            base.rename(old)
-        try:
-            stage.rename(base)
-        except BaseException:
-            if old.exists():
-                old.rename(base)
-            raise
-    print('簡易版の一次認識と訂正済み発話を引き継ぎます', flush=True)
-    return True
-
-
 def complete(base, draft, dest, work, args):
     from improve import improve
     from supplement import supplied
@@ -421,18 +381,8 @@ def complete(base, draft, dest, work, args):
                     (output/'transcript.md').read_text(encoding='utf-8')
                     checklist.check(checklist.steps[-1])
             return code
-    dictionary = dictionary_path(ROOT, work.parent/'output') if args.codex and args.speaker_review and args.managed else None
-    if dictionary is not None:
-        read_dictionary(dictionary)
-    code=improve(base,draft,dest,args.reference,device=args.device,reuse=args.output is None,audit=args.audit,prepare_only=args.codex,
-                 speaker_review=args.speaker_review)
-    if not args.codex:
-        return code
-    from review import finish
-    code = finish(base,dest if dest.is_dir() else draft,work,args.reference,scan_reactions=True, supplement=supplement)
-    if not code and dictionary is not None:
-        update_dictionary(dictionary)
-    return code
+    return improve(base, draft, dest, args.reference, device=args.device,
+                   reuse=args.output is None, audit=args.audit)
 
 
 if __name__=='__main__':
@@ -443,7 +393,6 @@ if __name__=='__main__':
     p.add_argument('--words',type=Path)
     p.add_argument('--reference',type=Path,help='検証素材専用の正解文')
     p.add_argument('--supplement',type=Path,help='任意の補助書き起こし')
-    p.add_argument('--codex',action='store_true',help='Codex セッションから原録画照合と出力まで続行')
     p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
     p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に簡易版を出力')
@@ -454,13 +403,10 @@ if __name__=='__main__':
     args=p.parse_args()
     if args.supplement and not args.speaker_review:
         p.error('--supplement は --speaker-review と併用してください')
-    if args.speaker_review and not (args.codex or args.local_only):
-        p.error('--speaker-review は --codex または --local-only と併用してください')
-    if args.local_only:
-        if args.codex or args.initial_only or args.repair_segments or args.audit:
-            p.error('--local-only は --codex、--initial-only、--repair-segments、--audit と併用できません')
-    if args.codex and (args.initial_only or args.output is not None):
-        p.error('--codex は録画パスだけで実行してください')
+    if args.speaker_review and not args.local_only:
+        p.error('--speaker-review は --local-only と併用してください')
+    if args.local_only and (args.initial_only or args.repair_segments or args.audit):
+        p.error('--local-only は --initial-only、--repair-segments、--audit と併用できません')
     video=args.video.resolve(strict=True)
     if video.name == 'recording.drive.json' and not args.resume_audio:
         try:
@@ -480,10 +426,6 @@ if __name__=='__main__':
             p.error('同名の別録画があります。出力先を指定してください')
         stat=video.stat()
         changed=prior.get('source_stat') and prior['source_stat']!=[stat.st_size,stat.st_mtime_ns]
-        if (args.codex and args.speaker_review and not args.audit and not args.words
-                and not args.repair_segments and not changed and prior.get('status') != 'complete'
-                and inherit_local(work, video, args)):
-            raise SystemExit(complete(base,work.parent/'output',work/'draft',work,args))
         if changed or (args.local_only and prior and prior.get("edition") != "簡易版"):
             if args.resume_audio:
                 p.error('録画または認識条件が変更されているため以前の音声は再利用できません')
@@ -493,8 +435,6 @@ if __name__=='__main__':
                 raise SystemExit(gate(base,base,args.reference))
             raise SystemExit(complete(base,base,work/'draft',work,args))
         draft=work/'draft'
-        if prior.get('inherited_local') and args.codex and not draft.exists():
-            raise SystemExit(complete(base,work.parent/'output',draft,work,args))
         if prior.get('status')=='complete' and prior.get('pipeline')=='two-pass' and not draft.exists() and (
                 prior.get('phase')=='primary' or args.resume_audio or args.repair_segments):
             args.resume_audio=True

@@ -1,7 +1,6 @@
 import json
 import io
 from unittest.mock import patch
-from review import proofread
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,16 +58,6 @@ class ImproveTest(unittest.TestCase):
         self.assertEqual(turns[0]['speaker_hint'], '名前太郎')
         self.assertEqual(turns[0]['speaker'], '')
         self.assertEqual(anchors, {})
-
-    def test_verified_name_updates_anchors_and_turns(self):
-        anchors = {"佐藤春机": [32.0]}
-        turns = [dict(speaker="佐藤春机", text="はい。"), dict(speaker="別人", text="うん。")]
-        answer = '{"speaker_names":{"佐藤春机":"佐藤春樹"},"done":true}\n'
-        with patch("sys.stdin", io.StringIO(answer)), patch("sys.stdout", io.StringIO()):
-            changed, _, _ = proofread(ROOT, turns, anchors, {}, ROOT)
-        self.assertTrue(changed)
-        self.assertEqual(anchors, {"佐藤春樹": [32.0]})
-        self.assertEqual([t["speaker"] for t in turns], ["佐藤春樹", "別人"])
 
     def test_complete_pipeline(self):
         def fake(base,turns,ids,condition,models,device):

@@ -3,16 +3,13 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from drive_media import media
 
-from supplement import compare
 from improve import targets, write_draft
-from quality import gate, publish as install_output, install_tree, check, rows, review_notes, screen_path, screen_note
+from quality import screen_path, screen_note
 from relisten import enhanced_dialogue, playback
-from reactions import REACTIONS
-from transcribe import AUDIO_JOIN, save, union, has_video, spoken
+from transcribe import AUDIO_JOIN, union, has_video, spoken
 
 
 def windows(duration, intervals):
@@ -162,39 +159,6 @@ def nameplate(info, at, folder):
     return image
 
 
-def proofread(draft, turns, anchors, info, folder):
-    print('CODEX_TEXT '+str(draft/'transcript.jsonl'),flush=True)
-    changed=False
-    pending=set()
-    for line in sys.stdin:
-        reply=json.loads(line)
-        if "nameplate" in reply:
-            image = nameplate(info, float(reply["nameplate"]), folder)
-            print("CODEX_NAMEPLATE " + str(image), flush=True)
-            continue
-        for old, new in reply.get("speaker_names", {}).items():
-            if old not in anchors or not isinstance(new, str) or not new.strip() or new in anchors:
-                raise ValueError("話者名の訂正元または訂正先が不正です")
-            anchors[new] = anchors.pop(old)
-            for turn in turns:
-                if turn.get("speaker") == old:
-                    turn["speaker"] = new
-            changed = True
-        for key,text in reply.get('corrections',{}).items():
-            n=int(key)
-            if not 1<=n<=len(turns) or not isinstance(text,str) or not text.strip():
-                raise ValueError(key)
-            turns[n-1]['text']=text
-            changed=True
-        for n in reply.get('listen',[]):
-            if type(n) is not int or not 1<=n<=len(turns):
-                raise ValueError(n)
-            pending.add(n)
-        if reply.get('done') is True:
-            return changed,pending,reply.get("summary", "").strip()
-    raise RuntimeError('全文通読の応答が中断されました')
-
-
 def final_review(draft, turns, info, folder):
     print('CODEX_FINAL ' + str(draft/'transcript.jsonl'), flush=True)
     previews = {item['at']: draft/screen_path(item)
@@ -247,80 +211,3 @@ def restore_notes(turns, handoff):
             if note not in notes:
                 notes.append(note)
         turn['notes'] = notes
-
-
-def finish(base, draft, work, reference, *, scan_reactions=False, supplement=None):
-    info=json.loads((base/'processing.json').read_text())
-    info['audio_only'] = not has_video(base)
-    turns=rows(draft/'transcript.jsonl')
-    anchors=json.loads((draft/'speakers.json').read_text())
-    previous = work.parent/'output'
-    handoff = []
-    if (previous/'transcript.jsonl').is_file():
-        handoff = [t for t in rows(previous/'transcript.jsonl') if t.get('notes')]
-
-    def checkpoint():
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            stage = Path(tmp)/'draft'
-            stage.mkdir()
-            save(stage/'speakers.json', anchors)
-            write_draft(stage, turns)
-            install_tree(stage, work/'draft', 'draft')
-        return work/'draft'
-
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        hints = compare(supplement, turns, Path(tmp))
-        if hints:
-            print("CODEX_CANDIDATES", json.dumps(hints, ensure_ascii=False), flush=True)
-        changed,pending,summary=proofread(draft,turns,anchors,info,Path(tmp))
-    info['supplement_notes'] = {id(turns[int(k)-1]):v for k,v in hints.items()}
-    pending.update(map(int, hints))
-    if changed:
-        draft=checkpoint()
-    issues=check(base,draft,reference)
-    # Keep the text review queue across interrupted sessions.
-    queue=work/'pending-audio.json'
-    if queue.is_file():
-        for lo,hi in json.loads(queue.read_text()):
-            pending.update(n for n,t in enumerate(turns,1) if t['start']<hi and t['end']>lo)
-    pending.update(targets(issues,turns))
-    pending.update(i for i,t in enumerate(turns,1)
-                   if t.get('speaker_hint') and t['speaker_hint'] != t.get('speaker'))
-    if scan_reactions:
-        pending.update(n for n, t in enumerate(turns, 1)
-                       if not t.get("reaction") and any(label in t["text"] for label in REACTIONS))
-    pending = {n for n in pending if not turns[n-1].get("reaction")}
-    issues = {**issues, "聞き直し": sorted(pending)}
-    intervals=[(turns[n-1]['start'],turns[n-1]['end']) for n in sorted(pending)]
-    intervals.extend((t['start'], t['end']) for t in handoff)
-    save(queue,intervals)
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        for a,b in windows(info['duration'],intervals):
-            answer=review_window(base,Path(tmp),info,turns,issues,a,b,False)
-            if answer is None:
-                print(f'原音未確認 {a:g}〜{b:g} 秒。下書き {draft}',flush=True)
-                return 2
-            if not any(answer.get(k) for k in ('edits','insert','anchors','regroup')):
-                continue
-            anchors.update(answer.get('anchors',{}))
-            draft=checkpoint()
-    queue.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        restore_notes(turns, handoff)
-        if handoff or draft == previous:
-            # The published folder cannot be the source of its own replacement.
-            draft = checkpoint()
-        reviewed = final_review(draft, turns, info, Path(tmp))
-        review_notes(reviewed)
-        return publish(base, reviewed, work, summary, reference, draft)
-
-
-def publish(base, draft, work, summary, reference, fallback):
-    dest = work.parent/'output'
-    if json.loads((base/'processing.json').read_text()).get('edition') == '簡易版':
-        raise ValueError('詳細版には専用の一次認識データが必要です')
-    code = gate(base, draft, reference)
-    if not code:
-        install_output(base, draft, dest, '詳細版', summary)
-    print(fallback if code else dest, flush=True)
-    return code

@@ -77,26 +77,5 @@ class MaterialTest(unittest.TestCase):
             compare(spec,self.turns,self.root)
         self.assertEqual(json.loads((self.root/'comparison.json').read_text())['supplement'],'abc')
 
-    def test_supplement_sends_only_flagged_turn_to_audio(self):
-        from review import finish
-        from transcribe import save
-        work = self.root/'work'
-        base = work/'initial'
-        base.mkdir(parents=True)
-        save(base/'processing.json',dict(duration=10))
-        save(self.draft/'speakers.json',{})
-        write_draft(self.draft,self.turns)
-        extra = self.root/'transcript.txt'
-        extra.write_text('別の読み')
-        replies = [{'candidates':{'2':'別の読み'}},{'done':True},{'done':True}]
-        with patch('sys.stdin',io.StringIO(''.join(json.dumps(r)+'\n' for r in replies))), \
-                patch('review.check',return_value={}), patch('review.review_window',return_value={}) as listen, \
-                patch('review.publish',return_value=0):
-            self.assertEqual(finish(base,self.draft,work,None,supplement=extra),0)
-        listen.assert_called_once()
-        self.assertEqual(listen.call_args.args[4]['聞き直し'],[2])
-        self.assertEqual(rows(self.draft/'transcript.jsonl'),self.turns)
-
-
 if __name__=='__main__':
     unittest.main()

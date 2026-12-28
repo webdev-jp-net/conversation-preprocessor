@@ -87,32 +87,26 @@ class QualityTest(unittest.TestCase):
         self.assertIn('発話欠落・対応ずれ',check(self.base,self.draft))
 
     def test_replace_release_only_after_success(self):
-        from review import publish
+        from unittest.mock import patch
+        from audio_review import review
 
-        work = self.base.parent/'work'
-        work.mkdir()
-        output = work.parent/'output'
-        output.mkdir()
-        (output/'transcript.md').write_text('前回')
-        (output/'summary.txt').write_text('古い要約')
-        args = (self.base, self.draft, work, '新しい要約', self.ref, self.draft)
-        (self.draft/'transcript.md').write_text('不一致')
-        self.assertEqual(publish(*args), 2)
-        self.assertEqual((output/'transcript.md').read_text(), '前回')
-        self.write()
-        self.assertEqual(publish(*args), 0)
-        self.assertEqual((output/'transcript.md').read_bytes(), (self.draft/'transcript.md').read_bytes())
-        self.assertTrue(json.loads((output/'metadata.json').read_text())['audio_reviewed'])
-        metadata = json.loads((output/'metadata.json').read_text())
-        self.assertFalse(metadata['reactions_reviewed'])
-        metadata['reactions_reviewed'] = True
+        recording = self.base.parent
+        output = recording/'output'
+        (recording/'work').mkdir()
+        shutil.copytree(self.draft, output)
+        metadata = dict(initial='initial', audio_reviewed=False, reactions_reviewed=True)
         save(output/'metadata.json', metadata)
-        self.assertEqual(publish(*args), 0)
-        self.assertTrue(json.loads((output/'metadata.json').read_text())['reactions_reviewed'])
-        self.assertEqual((output/'summary.txt').read_text().strip(), '新しい要約')
-        self.assertEqual(check(self.base, output, self.ref), {})
-        self.assertEqual(publish(*args), 0)
-        self.assertEqual(list(output.glob('v*')), [])
+        info = json.loads((self.base/'processing.json').read_text())
+        info['duration'] = 6
+        save(self.base/'processing.json', info)
+        with patch('audio_review.review_window', return_value=None):
+            with self.assertRaises(RuntimeError):
+                review(recording, [1])
+        self.assertEqual(json.loads((output/'metadata.json').read_text()), metadata)
+        with patch('audio_review.review_window', return_value={}), patch('audio_review.has_video', return_value=False):
+            self.assertEqual(review(recording, [1]), 0)
+        metadata['audio_reviewed'] = True
+        self.assertEqual(json.loads((output/'metadata.json').read_text()), metadata)
 
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
@@ -157,53 +151,24 @@ class QualityTest(unittest.TestCase):
     def test_screen_release(self):
         from io import StringIO
         from unittest.mock import patch
-        from review import finish
+        from review import final_review
+        from quality import rows
 
         work = self.base.parent/'work'
         work.mkdir()
         replies = [
-            {'done': True},
             {'preview': [1, 2]},
-            {'screens': {'1': [{'at': 1}, {'at': 2, 'cursor': [12, 18]}]}},
-            {'done': True},
+            {'screens': {'1': [{'at': 1}, {'at': 2, 'cursor': [12, 18]}]}, 'done': True},
         ]
+        info = json.loads((self.base/'processing.json').read_text())
+        turns = rows(self.draft/'transcript.jsonl')
         with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))):
-            self.assertEqual(finish(self.base, self.draft, work, self.ref), 0)
-        output = work.parent/'output'
+            output = final_review(self.draft, turns, info, work)
         for at in (1000, 2000):
             name = f'screens/{at}.png'
             self.assertIn(name, (output/'transcript.md').read_text())
             self.assertTrue((output/name).is_file())
         self.assertEqual((output/'transcript.srt').read_bytes(), (self.draft/'transcript.srt').read_bytes())
-
-    def test_reaction_scan_and_release(self):
-        from io import StringIO
-        from unittest.mock import patch
-        from review import finish
-
-        work = self.base.parent/'work'
-        work.mkdir()
-        candidate = dict(start=.2, end=.5, speaker='Kyoko', text='（笑）')
-        overlap = dict(start=2., end=2.5, speaker='別の参加者', text='（驚き）', anchor=2.25)
-        replies = [{'done': True}, {'done': True}]
-        with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))), \
-                patch('reactions.inspect', side_effect=[[candidate, overlap], [candidate, overlap]]) as inspect:
-            self.assertEqual(finish(self.base, self.draft, work, self.ref, scan_reactions=True), 0)
-        self.assertEqual([call.args[6] for call in inspect.call_args_list], ['candidate', 'confirm'])
-        output = work.parent/'output'
-        data = [json.loads(line) for line in (output/'transcript.jsonl').read_text().splitlines()]
-        self.assertEqual([t['text'] for t in data if t.get('reaction')], ['（笑）', '（驚き）'])
-        self.assertEqual(check(self.base, output, self.ref), {})
-        self.assertIn('別の参加者　（驚き）', (output/'transcript.srt').read_text())
-        # A resumed scan reuses confirmed windows and does not duplicate the reactions.
-        from reactions import collect, merge
-        info = json.loads((self.base/'processing.json').read_text())
-        with patch('reactions.inspect') as inspect:
-            confirmed = collect(self.base, info, work, work, data, confirm=True)
-            inspect.assert_not_called()
-        anchors = json.loads((output/'speakers.json').read_text())
-        merge(data, confirmed, anchors)
-        self.assertEqual(len(data), 3)
 
     def test_reaction_images_use_sparse_scan_and_selected_spans(self):
         from io import StringIO

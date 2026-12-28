@@ -9,8 +9,8 @@ from pathlib import Path
 from improve import targets
 from local_quality_review import output_version, recording_lock
 from quality import check, gate, install_release, review_notes, rows, write_draft
-from review import restore_notes, review_window, windows
-from transcribe import save, spoken
+from review import final_review, restore_notes, review_window, windows
+from transcribe import has_video, save, spoken
 
 
 def review(recording, listen):
@@ -67,6 +67,14 @@ def review(recording, listen):
         restore_notes(turns, handoff)
         write_draft(stage, turns)
         save(stage / 'speakers.json', anchors)
+        if has_video(base):
+            info['audio_only'] = False
+            reviewed = final_review(stage, turns, info, folder)
+            if reviewed != stage:
+                summary = stage / 'summary.txt'
+                if summary.is_file():
+                    shutil.copyfile(summary, reviewed / summary.name)
+                stage = reviewed
         review_notes(stage)
         if gate(base, stage):
             return 2
