@@ -43,8 +43,6 @@ def main() -> None:
             marks = "、".join(label for key, label in (
                 ("audio_reviewed", "音声判定済"), ("reactions_reviewed", "リアクション判定済")
             ) if metadata[key])
-            if metadata.get("screen_share") in ("marked", "none"):
-                marks = "、".join(filter(None, (marks, "画面共有判定済")))
             writer.writerow([
                 recording_id, name, folder.name,
                 participants(path), summary, marks, path.relative_to(ROOT),
