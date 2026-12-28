@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nod_review import NOD, apply, match, source_key
+from nod_review import NOD, apply, main, match, source_key
 from quality import rows, write_draft
 
 
@@ -58,6 +58,26 @@ class NodReviewTest(unittest.TestCase):
                 dict(id=1, accepted=True), dict(id=2, accepted=False)]), 0)
         nods = [t for t in rows(self.output/'transcript.jsonl') if t['text'] == NOD]
         self.assertEqual([(t['speaker'], t['start']) for t in nods], [('乙', 105.5)])
+
+    def test_clips_are_removed_only_after_the_result_is_applied(self):
+        root = self.output.parent
+        recording = root/'recording'
+        (recording/'work/nod-review').mkdir(parents=True)
+        (recording/'output').mkdir()
+        (recording/'output/metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial')))
+        clip = recording/'work/nod-review/nod-00001.mp4'
+        clip.touch()
+        kept = recording/'work/nod-review/candidates.json'
+        kept.touch()
+        decisions = root/'decisions.json'
+        decisions.write_text('[]')
+        with patch('sys.argv', ['nod_review.py', str(recording), '--apply', str(decisions)]), \
+                patch('nod_review.has_video', return_value=True), patch('nod_review.exit_on_signal'):
+            for code, remains in ((2, True), (0, False)):
+                with patch('nod_review.apply', return_value=code):
+                    self.assertEqual(main(), code)
+                self.assertEqual(clip.exists(), remains)
+        self.assertTrue(kept.exists())
 
 
 if __name__ == '__main__':

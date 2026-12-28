@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import screen_share
-from screen_share import HEIGHT, LINE, WIDTH, apply, judge, main, place
+from screen_share import HEIGHT, LINE, WIDTH, ZOOM, apply, judge, main, place
 from quality import rows, write_draft
 
 FOLDER = tempfile.TemporaryDirectory()
@@ -42,11 +42,11 @@ class Agent:
     def image(self, packet):
         raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', packet['path'], '-f', 'rawvideo',
                                        '-pix_fmt', 'gray', 'pipe:1'])
-        width = 10*(WIDTH+LINE)+LINE
+        width = (10*(WIDTH+LINE)+LINE)*ZOOM
         spans = []
         for n in range(packet['cells']):
             y, x = n//10*(HEIGHT+LINE)+LINE+HEIGHT//2, n % 10*(WIDTH+LINE)+LINE+WIDTH//2
-            if raw[y*width+x] > 128:
+            if raw[(y*width+x)*ZOOM] > 128:
                 if spans and spans[-1][1] == n:
                     spans[-1][1] = n+1
                 else:
@@ -70,6 +70,18 @@ class Agent:
         if kind == 'image':
             return json.dumps(self.image(packet))+'\n'
         return json.dumps(self.marks if last else {'next': True})+'\n'
+
+    def command(self, recording, answer=None):
+        extra = [] if answer is None else ['--answer', answer]
+        with contextlib.redirect_stdout(self.out), patch('sys.argv', ['x', str(recording), *extra]):
+            return main()
+
+    def finish(self, recording):
+        """1回ごとに終わるコマンドを、答えを渡しながら最後まで進める。"""
+        code = self.command(recording)
+        while (recording/'work/screen-share').exists():
+            code = self.command(recording, self.readline())
+        return code
 
     def run(self, action, *args):
         with contextlib.redirect_stdout(self.out), patch('sys.stdin', self):
@@ -211,8 +223,8 @@ class ScreenShareTest(unittest.TestCase):
         (self.base/'processing.json').write_text(json.dumps(source))
 
         def command(code):
-            with patch.object(screen_share, 'gate', return_value=code) as gate, patch('sys.argv', ['x', str(self.root)]):
-                self.assertEqual(Agent(marks((1, '甲'))).run(main), code)
+            with patch.object(screen_share, 'gate', return_value=code) as gate:
+                self.assertEqual(Agent(marks((1, '甲'))).finish(self.root), code)
                 self.assertTrue(gate.call_args.kwargs['local_only'])
             return rows(output/'transcript.jsonl'), json.loads((output/'metadata.json').read_text())
 
@@ -225,6 +237,30 @@ class ScreenShareTest(unittest.TestCase):
         saved, metadata = command(0)
         self.assertEqual((saved, metadata['screen_share']), (turns, 'none'))
         self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock'])
+
+    def test_each_answer_is_its_own_command_and_nothing_remains(self):
+        output, work = self.root/'output', self.root/'work'
+        output.mkdir()
+        write_draft(output, talk(30))
+        (output/'metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial')))
+        (self.base/'processing.json').write_text(json.dumps(dict(source=str(recorded(30, (4, 30))), duration=30)))
+        before = {p.name for p in work.iterdir()}
+        agent = Agent(marks((1, '甲')))
+        with patch.object(screen_share, 'gate', return_value=0), \
+                patch.object(screen_share, 'overview', wraps=screen_share.overview) as overview:
+            self.assertEqual(agent.command(self.root), 0)
+            self.assertEqual({p.name for p in work.iterdir()}-before, {'screen-share'})
+            for wrong in ('{', '{"shared": [[9, 1]]}'):
+                self.assertEqual(agent.command(self.root, wrong), 0)
+                self.assertTrue(agent.reasons())
+            while (work/'screen-share').exists():
+                self.assertEqual(agent.command(self.root, agent.readline()), 0)
+            self.assertEqual(overview.call_count, 1)
+        self.assertEqual([t.get('share') for t in rows(output/'transcript.jsonl')][:2], [None, 'start'])
+        self.assertEqual({p.name for p in work.iterdir()}, before)
+        self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock'])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            agent.command(self.root, '{"next": true}')
 
 
 if __name__ == '__main__':

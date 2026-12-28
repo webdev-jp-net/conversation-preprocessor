@@ -2,6 +2,8 @@
 import tempfile
 import argparse, hashlib, json, os, subprocess, unicodedata, wave
 from pathlib import Path
+import signal
+import sys
 from drive_media import media
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +70,11 @@ def missing(spans, segments):
     for x,y in union((s['start'],s['end']) for s in segments if norm(s['text'])):
         gaps=[p for a,b in gaps for p in [(a,min(b,x)),(max(a,y),b)] if p[1]>p[0]]
     return [(round(a,3),round(b,3)) for a,b in gaps]
+
+def exit_on_signal():
+    """終了の指示や端末の切断で止められても、一時フォルダを片付けてから終わる。"""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda received, _: sys.exit(128+received))
 
 def spoken(turn):
     """反応と画面共有の印を除いた、通常の発言かどうか。"""
@@ -386,6 +393,7 @@ def complete(base, draft, dest, work, args):
 
 
 if __name__=='__main__':
+    exit_on_signal()
     p=argparse.ArgumentParser()
     p.add_argument('video',type=Path)
     p.add_argument('output',type=Path,nargs='?')

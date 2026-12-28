@@ -1,13 +1,16 @@
 """画面共有判定。録画のどの区間が画面共有中かを画像で絞り込み、開始と終了の印を本文に入れる。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from functools import lru_cache
 from http.client import HTTPException
+import io
 import json
 import math
 from pathlib import Path
+import pickle
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,11 +21,12 @@ from drive_media import media, serve
 from local_quality_review import output_version, recording_lock
 from quality import SHARE_TEXT, gate, install_release, rows, write_draft
 from review_pages import pages
-from transcribe import has_video, save, stamp
+from transcribe import exit_on_signal, has_video, save, stamp
 
 CELLS = 100
 COLUMNS = 10
 WIDTH, HEIGHT, LINE = 16, 9, 2
+ZOOM = 4  # 渡した画像を開き直さずに読める大きさ
 RED = b'\xff\0\0'
 FINEST = .1
 BLOCK = 1024*1024
@@ -134,6 +138,23 @@ def overview(video, duration):
         return [first, *pool.map(cell, times[1:])]
 
 
+class Film:
+    """区間ごとのカットを取り出す。一度取り出したものは folder に置いて使い回す。"""
+    def __init__(self, source, duration, folder, stack):
+        self.source, self.duration, self.folder, self.stack = source, duration, folder, stack
+        self.video = None
+
+    def cut(self, start=None, end=None):
+        kept = self.folder/('cells.pickle' if start is None else f'cells-{start:.3f}-{end:.3f}.pickle')
+        if kept.is_file():
+            return pickle.loads(kept.read_bytes())
+        if self.video is None:
+            self.video = self.stack.enter_context(opened(self.source))
+        cells = overview(self.video, self.duration) if start is None else between(self.video, start, end)
+        kept.write_bytes(pickle.dumps(cells))
+        return cells
+
+
 def draw(cells, path):
     lines = math.ceil(len(cells)/COLUMNS)
     width, height = COLUMNS*(WIDTH+LINE)+LINE, lines*(HEIGHT+LINE)+LINE
@@ -144,7 +165,8 @@ def draw(cells, path):
             left = ((row*(HEIGHT+LINE)+LINE+y)*width+column*(WIDTH+LINE)+LINE)*3
             canvas[left:left+WIDTH*3] = pixels[y*WIDTH*3:(y+1)*WIDTH*3]
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{width}x{height}',
-                    '-i', 'pipe:0', '-frames:v', '1', '-y', str(path)], input=canvas, check=True)
+                    '-i', 'pipe:0', '-vf', f'scale=iw*{ZOOM}:ih*{ZOOM}:flags=neighbor',
+                    '-frames:v', '1', '-y', str(path)], input=canvas, check=True)
 
 
 def ask(accept):
@@ -164,15 +186,16 @@ def ask(accept):
 
 def look(cells, folder, ends=None):
     """画像を渡し、カットごとの共有の有無を受け取る。ends は前段で答えた両端。"""
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder/f'share-{len(list(folder.glob("share-*.png")))+1:03d}.png'
-    draw(cells, path)
     start, end = cells[0][0], cells[-1][0]
+    path = folder/f'share-{start:.3f}-{end:.3f}.png'
+    if not path.is_file():
+        draw(cells, path)
     print('SCREEN_SHARE_IMAGE', json.dumps(dict(
         path=str(path), cells=len(cells), start=round(start, 3), end=round(end, 3),
         step=round((end-start)/max(1, len(cells)-1), 3)), ensure_ascii=False), flush=True)
     print('画像を開き、画面共有中のカット番号の範囲を返してください（左上から右へ時刻順、横10列、1始まり、両端を含む）。'
-          '例: {"shared": [[2, 93]]}　なければ {"shared": []}', flush=True)
+          '例: {"shared": [[2, 93]]}　なければ {"shared": []}\n'
+          '見る画像はこの1枚だけです。開くのは1回とし、録画からの切り出しや画像の拡大・加工はしないでください。', flush=True)
 
     def accept(reply):
         if not isinstance(reply, dict) or reply.keys() != {'shared'} or not isinstance(reply['shared'], list):
@@ -193,14 +216,14 @@ def look(cells, folder, ends=None):
     return ask(accept)
 
 
-def narrow(video, times, flags, folder):
+def narrow(film, times, flags, folder):
     """共有の有無が変わった所を、間隔が0.1秒以下になるまで割り直す。"""
     for start, end, was, shared in zip(times, times[1:], flags, flags[1:]):
         if was == shared:
             continue
-        cells = between(video, start, end) if round(end-start, 3) > FINEST else []
+        cells = film.cut(start, end) if round(end-start, 3) > FINEST else []
         if len(cells) > 2:
-            yield from narrow(video, [at for at, _ in cells], look(cells, folder, (was, shared)), folder)
+            yield from narrow(film, [at for at, _ in cells], look(cells, folder, (was, shared)), folder)
         else:
             yield end, shared
 
@@ -295,7 +318,8 @@ def locate(turns, changes, duration):
         [dict(time=stamp(at), kind='開始' if shared else '終了') for at, shared in changes], ensure_ascii=False))
     print('切り替わりごとに、印の直前に来るセリフの行番号（先頭より前は0）と、会話から読んだ共有した人の名前を同じ順で返してください。'
           '例: {"marks": [{"after": 12, "speaker": "名前"}], "handovers": [{"after": 40, "speaker": "次の人"}]}　'
-          'handovers は共有中に別の人へ交代した場合だけ書きます', flush=True)
+          'handovers は共有中に別の人へ交代した場合だけ書きます\n'
+          '位置と名前は、ここまでに渡した本文だけで決めてください。確認のために録画や画像を見ないでください。', flush=True)
     return ask(lambda reply: place(turns, changes, duration, reply))
 
 
@@ -306,13 +330,15 @@ def judge(base, turns, folder):
     info = json.loads((base/'processing.json').read_text())
     duration = float(info['duration'])
     turns = [turn for turn in turns if not turn.get('share')]
-    with opened(info['source']) as video:
-        cells = overview(video, duration)
+    folder.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        film = Film(info['source'], duration, folder, stack)
+        cells = film.cut()
         flags = look(cells, folder)
         if not any(flags):
             return 'none', []
         changes = [(0, True)] if flags[0] else []
-        changes.extend(narrow(video, [at for at, _ in cells], flags, folder))
+        changes.extend(narrow(film, [at for at, _ in cells], flags, folder))
     return 'marked', locate(turns, changes, duration)
 
 
@@ -321,33 +347,90 @@ def apply(turns, marks):
     return sorted([*marks, *(turn for turn in turns if not turn.get('share'))], key=lambda turn: turn['start'])
 
 
+class Paused(Exception):
+    """次の答えを待つため、ここまでの答えを残していったん終わる。"""
+
+
+class Answers:
+    """これまでの答えを順に渡し、尽きたら Paused にする。表示は最後の答えより後だけを残す。"""
+    def __init__(self, lines, shown):
+        self.lines, self.shown = iter(lines), shown
+
+    def readline(self):
+        line = next(self.lines, None)
+        if line is None:
+            raise Paused
+        self.shown.seek(0)
+        self.shown.truncate()
+        return line+'\n'
+
+
+def run(recording, folder, state):
+    """答えを最初からたどり直して続きへ進む。切り出し済みの画像は folder のものを使う。"""
+    output = recording/'output'
+    metadata = json.loads((output/'metadata.json').read_text())
+    base = recording/metadata['initial']
+    with tempfile.TemporaryDirectory(dir=base.parent) as temporary:
+        stage = Path(temporary)/'output'
+        shutil.copytree(output, stage)
+        turns = rows(stage/'transcript.jsonl')
+        shown, given = io.StringIO(), sys.stdin
+        try:
+            with redirect_stdout(shown):
+                sys.stdin = Answers(state['answers'], shown)
+                metadata['screen_share'], marks = judge(base, turns, folder)
+        finally:
+            sys.stdin = given
+            print(shown.getvalue(), end='')
+        write_draft(stage, apply(turns, marks))
+        save(stage/'metadata.json', metadata)
+        code = gate(base, stage, local_only=base.parent.name == 'local-only')
+        if code:
+            return code
+        if output_version(output) != state['version']:
+            raise RuntimeError('実行中に成果物が別の処理で更新されました')
+        install_release(stage, output)
+    print('SCREEN_SHARE OK', metadata['screen_share'], output, flush=True)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='source と output を含む録画ディレクトリ')
-    recording = parser.parse_args().recording.resolve()
-    output = recording/'output'
+    parser.add_argument('--answer', metavar='JSON', help='直前に表示された依頼への答え。付けなければ最初から始める')
+    args = parser.parse_args()
+    exit_on_signal()
+    recording = args.recording.resolve()
+    folder = recording/'work/screen-share'
+    progress = folder/'state.json'
+    paused = False
     try:
         with recording_lock(recording):
-            version = output_version(output)
-            metadata = json.loads((output/'metadata.json').read_text())
-            base = recording/metadata['initial']
-            with tempfile.TemporaryDirectory(dir=base.parent) as temporary:
-                stage = Path(temporary)/'output'
-                shutil.copytree(output, stage)
-                turns = rows(stage/'transcript.jsonl')
-                metadata['screen_share'], marks = judge(base, turns, Path(temporary)/'images')
-                write_draft(stage, apply(turns, marks))
-                save(stage/'metadata.json', metadata)
-                code = gate(base, stage, local_only=base.parent.name == 'local-only')
-                if code:
-                    return code
-                if output_version(output) != version:
-                    raise RuntimeError('実行中に成果物が別の処理で更新されました')
-                install_release(stage, output)
+            try:
+                version = output_version(recording/'output')
+                if args.answer is None:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    folder.mkdir(parents=True)
+                    state = dict(version=version, answers=[])
+                elif not progress.is_file():
+                    raise ValueError('途中の判定がありません。--answer を付けずに始めてください')
+                else:
+                    state = json.loads(progress.read_text())
+                    if json.loads(json.dumps(version)) != state['version']:
+                        raise ValueError('途中で成果物が更新されました。--answer を付けずに始め直してください')
+                    state['answers'].append(' '.join(args.answer.split()))
+                state['version'] = version
+                return run(recording, folder, state)
+            except Paused:
+                save(progress, state)
+                paused = True
+                print(f"答え方 python3 tools/screen_share.py {shlex.quote(str(args.recording))} --answer '答えの JSON'", flush=True)
+                return 0
+            finally:
+                if not paused:
+                    shutil.rmtree(folder, ignore_errors=True)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
-    print('SCREEN_SHARE OK', metadata['screen_share'], output, flush=True)
-    return 0
 
 
 if __name__ == '__main__':

@@ -10,7 +10,7 @@ import tempfile
 from drive_media import media
 from quality import gate, install_release, rows, write_draft
 from reactions import REACTIONS, merge
-from transcribe import has_video, save
+from transcribe import exit_on_signal, has_video, save
 
 FPS = 10
 CONTEXT = 1.5
@@ -237,6 +237,7 @@ def main():
     operation.add_argument('--apply', type=Path, metavar='DECISIONS_JSON',
                            help='2周目の採否・訂正を文字起こしに反映する')
     args = parser.parse_args()
+    exit_on_signal()
     recording = args.recording.resolve()
     output = recording/'output'
     folder = recording/'work/nod-review'
@@ -255,8 +256,12 @@ def main():
             match(base, output, folder, json.loads(args.match.read_text()))
             print(folder/'movements.json')
             return 0
-        return apply(base, output, folder, json.loads(args.apply.read_text()),
+        code = apply(base, output, folder, json.loads(args.apply.read_text()),
                      local_only=local_only)
+        if not code:
+            for clip in folder.glob('nod-*.mp4'):
+                clip.unlink()
+        return code
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
 

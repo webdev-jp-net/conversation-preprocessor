@@ -98,4 +98,4 @@ python3 tools/nod_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --apply de
 python3 tools/screen_share.py recordings/シリーズID/YYYY-MM-DD_HHMM
 ```
 
-`SCREEN_SHARE_IMAGE` と `SCREEN_SHARE_TEXT` が表示されたら、[文字起こしの手順](LOCAL.md#話者判定から出力まで)の同じ名前の項目に従って応答する。印の規則は[画面共有の印](OUTPUT_DESIGN.md#画面共有の印)に従う。既に印がある場合は、新しい判定の印に置き換わる。検査に通ると、文字起こしと判定記録が更新される。
+`SCREEN_SHARE_IMAGE` と `SCREEN_SHARE_TEXT` が表示されたら、[文字起こしの手順](LOCAL.md#話者判定から出力まで)の同じ名前の項目に従って答える。コマンドは依頼を1つ表示するたびに終わるので、答えは同じコマンドに `--answer '{"shared":[[2,93]]}'` のように付けて実行する。`--answer` を付けなければ最初から始まる。途中の画像と答えは、判定が終わるとプログラムが消す。印の規則は[画面共有の印](OUTPUT_DESIGN.md#画面共有の印)に従う。既に印がある場合は、新しい判定の印に置き換わる。検査に通ると、文字起こしと判定記録が更新される。
