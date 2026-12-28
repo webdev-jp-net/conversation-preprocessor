@@ -108,7 +108,9 @@ class TwoPassTest(unittest.TestCase):
                     checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
                                for line in result.stdout.splitlines()
                                if line.startswith('LOCAL_CHECKLIST - [x] ')]
-                    self.assertEqual(checked, [*STEPS[:-1], '出力先からの本文参照確認'])
+                    expected = [step + ('（該当なし）' if step == '画面共有の判定' else '') for step in STEPS[:-1]]
+                    self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
+                    self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
                 if option == '--codex':
                     packets = {line.split(' ',1)[0]:json.loads(line.split(' ',1)[1])
                                for line in result.stdout.splitlines()
@@ -159,7 +161,7 @@ class TwoPassTest(unittest.TestCase):
                 return subprocess.run(command, input=data, capture_output=True, text=True,
                                       env=reader_double.environment(td))
             finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}),
-                      dict(issues=[])]
+                      dict(shared=[]), dict(issues=[])]
             first = run_review(*finish)
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'
@@ -168,6 +170,7 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)
             self.assertEqual((output/'summary.txt').read_text().strip(), '甲が進捗を話した')
+            self.assertEqual(json.loads((output/'metadata.json').read_text())['screen_share'], 'none')
             self.assertNotEqual(run_review(*finish[:-1]).returncode, 0)
             self.assertIn('田中', transcript.read_text())
             self.assertNotIn('Loaded Haas', second.stderr)

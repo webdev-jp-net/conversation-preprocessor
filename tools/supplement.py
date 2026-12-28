@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from drive_media import drive_reader, use_default_client
+from transcribe import spoken
 
 
 def supplied(source: Path, explicit=None):
@@ -42,7 +43,7 @@ def compare(path, turns, folder):
         print('補助書き起こしを読み取れないため、一次認識で続行します', type(exc).__name__, flush=True)
         return {}
     material = folder/'comparison.json'
-    lines = {str(i): t['text'] for i, t in enumerate(turns, 1) if not t.get('reaction')}
+    lines = {str(i): t['text'] for i, t in enumerate(turns, 1) if spoken(t)}
     material.write_text(json.dumps(dict(primary=lines, supplement=text), ensure_ascii=False, indent=2))
     print('COMPARE_TRANSCRIPT', material, flush=True)
     while True:

@@ -6,7 +6,7 @@ from pathlib import Path
 from quality import install_tree, check, gate, write_draft, rows
 from relisten import recognize
 from speakers import recording_tracks, review_speakers, revise_speakers, speaker_draft
-from transcribe import MODELS, save, union
+from transcribe import MODELS, save, spoken, union
 
 PENDING = '原音照合待ち'
 PER_TURN = ('聞き直し','話者未確認','重複候補')
@@ -22,9 +22,9 @@ def targets(issues, turns):
 
 def restore_missing(original, turns):
     """Reinsert missing whole intervals for review without inventing a speaker."""
-    present={t.get('segment') for t in turns if not t.get('reaction')}
+    present={t.get('segment') for t in turns if spoken(t)}
     for r in original:
-        if r['id'] in present or any(t['start']<r['end'] and r['start']<t['end'] for t in turns if not t.get('reaction')):
+        if r['id'] in present or any(t['start']<r['end'] and r['start']<t['end'] for t in turns if spoken(t)):
             continue
         turns.append(dict(segment=r['id'],start=r['start'],end=r['end'],speaker='',
                           text=r['text'],flags=[PENDING]))
@@ -37,7 +37,7 @@ def restore_gaps(base, original, turns):
     for label in ('default','100ms'):
         vad=json.loads((base/'evidence'/f'vad-{label}.json').read_text())
         speech.extend((offset+r['start'],offset+r['end']) for r in vad['regions'])
-    occupied=union((t['start'],t['end']) for t in turns if not t.get('reaction'))
+    occupied=union((t['start'],t['end']) for t in turns if spoken(t))
     for start,end in union(speech):
         for row in original:
             a,b=max(start,row['start']),min(end,row['end'])
@@ -83,7 +83,7 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
         stage=Path(td)/'draft'
         stage.mkdir()
         if speaker_review:
-            missing = [t for t in turns if 'voice' not in t and not t.get('reaction')]
+            missing = [t for t in turns if 'voice' not in t and spoken(t)]
             if missing:
                 spans = recording_tracks(base)
                 for turn in missing:
@@ -108,7 +108,7 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
                                    for c in row.get('candidates',[])
                                    if all(k in c for k in ('model','condition','text'))]
                 t['recognized_interval']=interval
-        pending=[n for n in ids if not turns[n-1].get('alternatives') and not turns[n-1].get('reaction')]
+        pending=[n for n in ids if not turns[n-1].get('alternatives') and spoken(turns[n-1])]
         if pending:
             for n,model,kind,text in infer(base,turns,pending,'close',MODELS if audit else MODELS[:1],device):
                 t=turns[n-1]

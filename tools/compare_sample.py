@@ -26,7 +26,7 @@ def compare(sample, turns):
     for ref in sample:
         t=ref['at']
         candidates=[i for i,r in enumerate(turns) if i not in used and
-                    r['start']<=t<r['end'] and r['speaker']==ref['speaker']]
+                    r['start']<=t<r['end'] and r['speaker']==ref['speaker'] and not r.get('share')]
         expected=norm(ref['text'])
         if not expected:
             raise ValueError(ref)

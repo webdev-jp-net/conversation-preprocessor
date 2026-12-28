@@ -69,6 +69,10 @@ def missing(spans, segments):
         gaps=[p for a,b in gaps for p in [(a,min(b,x)),(max(a,y),b)] if p[1]>p[0]]
     return [(round(a,3),round(b,3)) for a,b in gaps]
 
+def spoken(turn):
+    """反応と画面共有の印を除いた、通常の発言かどうか。"""
+    return not (turn.get('reaction') or turn.get('share'))
+
 def stamp(t):
     h,r=divmod(round(t*1000),3600000)
     m,r=divmod(r,60000)
@@ -359,6 +363,7 @@ def complete(base, draft, dest, work, args):
         from quality import gate, publish
         output = work.parent.parent/'output' if args.managed else base/'output'
         checklist = None
+        shared = None
         if args.speaker_review:
             from local_checklist import Checklist
             catalog = output.is_relative_to(ROOT/'recordings') and len(output.relative_to(ROOT/'recordings').parts) == 3
@@ -377,7 +382,14 @@ def complete(base, draft, dest, work, args):
             if checklist:
                 from local_review import review
                 checked = Path(temp)
-                summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary)
+                from screen_share import apply, judge
+
+                def share(turns):
+                    nonlocal shared
+                    with tempfile.TemporaryDirectory(dir=work) as folder:
+                        shared, marks = judge(base, turns, Path(folder))
+                    return shared, apply(turns, marks)
+                summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary, share=share)
                 checklist.require('申し送りの消し忘れ確認')
             if checklist:
                 from local_quality_review import before_report
@@ -389,7 +401,7 @@ def complete(base, draft, dest, work, args):
                     checklist.check('申し送りの消し忘れ確認')
                     checklist.check('成果物の機械検査')
                     checklist.require('成果物の出力')
-                publish(base, checked, output, '簡易版', summary)
+                publish(base, checked, output, '簡易版', summary, screen_share=shared)
                 print(output)
                 if checklist:
                     from local_quality_review import completed

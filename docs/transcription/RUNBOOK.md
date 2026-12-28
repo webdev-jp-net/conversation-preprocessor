@@ -150,3 +150,13 @@ python3 tools/nod_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --apply de
 1周目は `candidates.json` の全クリップを見て、うなずき・笑いなど反応らしい動きを広く挙げる。各 ID を `{"id":1,"movements":[{"speaker":"氏名","start":61.0,"end":61.4,"text":"（笑）"}]}` の形式で配列にする。種類が判断できない動きは text を省き、動きがなければ movements を空配列にする。
 
 2周目は `movements.json` の scenes にある前後各1分の会話と、クリップの動きや必要な原音を突き合わせる。全番号に対して `{"id":1,"accepted":false}` または `{"id":1,"accepted":true,"text":"（爆笑）"}` を配列で返す。採用時は speaker、start、end も訂正できる。種類の表記は（うなずき）（笑）（爆笑）（驚き）（難色）を使う。本文に載っている反応は、見送りなら削除し、訂正があれば反映する。検査に通った本文・字幕・発話データを差し替える。
+
+## 画面共有判定
+
+公開済みの映像付き文字起こしに、画面共有の開始と終了の印を付ける。台帳で対象を特定して実行する。
+
+```sh
+python3 tools/screen_share.py recordings/シリーズID/YYYY-MM-DD_HHMM
+```
+
+`SCREEN_SHARE_IMAGE` と `SCREEN_SHARE_TEXT` が表示されたら、[文字起こしの手順](LOCAL.md#話者判定から出力まで)の同じ名前の項目に従って応答する。印の規則は[画面共有の印](OUTPUT_DESIGN.md#画面共有の印)に従う。既に印がある場合は、新しい判定の印に置き換わる。検査に通ると、文字起こしと判定記録が更新される。

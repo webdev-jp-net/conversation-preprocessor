@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from reactions import REACTIONS
-from transcribe import MODELS, cer, has_video, missing, norm, stamp, save
+from transcribe import MODELS, cer, has_video, missing, norm, spoken, stamp, save
 
 
 def rows(path):
@@ -95,6 +95,7 @@ def screen_note(screen, turn):
 
 
 UNKNOWN_SOUND = '［判別不明音］'
+SHARE_TEXT = {'start': '［画面共有開始］', 'end': '［画面共有終了］'}
 
 
 def render(turns):
@@ -104,6 +105,7 @@ def render(turns):
     display: list[dict] = []
     for t in turns:
         if (t.get('join_previous') and display and t.get('speaker')
+                and not (t.get('share') or display[-1].get('share'))
                 and t['speaker']==display[-1]['speaker']
                 and not (t.get('overlap') or display[-1].get('overlap'))
                 and t['start']>=display[-1]['end']):
@@ -117,12 +119,15 @@ def render(turns):
         start, end = stamp(turn['start']), stamp(turn['end'])
         speaker = turn.get('speaker') or '話者未特定'
         text = turn['text']
-        label = '' if text == UNKNOWN_SOUND else '　' + speaker
+        if turn.get('share'):
+            text = f'{text[:-1]}：{speaker}］'
+        bare = text == UNKNOWN_SOUND or turn.get('share')
+        label = '' if bare else '　' + speaker
         paragraphs.append(f"**{start[:8]}{label}**  \n{text}")
         if turn.get('screens'):
             links = '・'.join(screen_note(item, turn) for item in turn['screens'])
             paragraphs[-1] += f'  \n［画面参照 {links}］'
-        line = text if text == UNKNOWN_SOUND else f'{speaker}　{text}'
+        line = text if bare else f'{speaker}　{text}'
         if groups and turn['start']<groups[-1][1]:
             a,b,lines=groups[-1]
             groups[-1]=(a,max(b,turn['end']),lines+[line])
@@ -157,7 +162,7 @@ def unrecorded_spans(base, turns, log):
     spans = [(s['start'] + log['offset'], s['end'] + log['offset'])
              for label in ('default', '100ms')
              for s in json.loads((base/'evidence'/f'vad-{label}.json').read_text())['regions']]
-    return sorted({(a, b) for a, b in missing(spans, [t for t in turns if not t.get('reaction')])
+    return sorted({(a, b) for a, b in missing(spans, [t for t in turns if spoken(t)])
                    if b-a >= .09999})
 
 
@@ -197,7 +202,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
     original = rows(base/'transcript.jsonl')
     turns = rows(draft/'transcript.jsonl')
     if not original or not any(norm(t['text']) and t['text'] != UNKNOWN_SOUND
-                               and not t.get('reaction') for t in turns):
+                               and spoken(t) for t in turns):
         issues['空の文字起こし'].append('全体')
     unrecognized = {r['id'] for r in original if not norm(r['text'])}
     ids = {r['id'] for r in original}
@@ -229,6 +234,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
     last = 0.0
     last_start = 0.0
     previous_speech: dict | None = None
+    sharing = False
     speakers = json.loads((draft/'speakers.json').read_text()) if (draft/'speakers.json').exists() else {}
     if draft != base:
         owners: dict = {}
@@ -247,14 +253,21 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             issues['申し送りの書式不正'].append(n)
         a,b = t['start'],t['end']
         reaction = t.get('reaction') is True
+        share = t.get('share')
         simultaneous = (previous_speech is not None and t.get('overlap') is True
                         and previous_speech['start'] <= a < previous_speech['end']
                         and bool(t.get('speaker')) and bool(previous_speech.get('speaker'))
                         and t['speaker'] != previous_speech['speaker'])
         if (not 0 <= a < b <= duration or a < last_start or stamp(a) == stamp(b)
-                or (not reaction and a < last and not simultaneous)):
+                or (spoken(t) and a < last and not simultaneous)):
             issues['時刻逆転・重複・範囲外'].append(n)
         last_start = a
+        if share:
+            if (t['text'] != SHARE_TEXT.get(share) or not t.get('speaker', '').strip()
+                    or (share == 'start') == sharing):
+                issues['画面共有の印の不正'].append(n)
+            sharing = share == 'start'
+            continue
         if reaction:
             if t['text'] not in REACTIONS:
                 issues['反応の表記不正'].append(n)
@@ -334,7 +347,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 issues['出力不一致'].append(name)
     if reference:
         gold=reference.read_text()
-        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns if not t.get('reaction') and t['text'] != UNKNOWN_SOUND))>0:
+        if not norm(gold) or cer(gold,''.join(t['text'] for t in turns if spoken(t) and t['text'] != UNKNOWN_SOUND))>0:
             issues['正解文と相違'].append('検証素材')
     return dict(issues)
 
@@ -427,11 +440,11 @@ def publication_turns(turns, windows):
     for turn in turns:
         if norm(turn['text']):
             result.append(turn.copy())
-        elif (turn['text'].strip() and result and not result[-1].get('reaction')
+        elif (turn['text'].strip() and result and spoken(result[-1])
               and result[-1].get('segment') == turn.get('segment')):
             result[-1]['text'] += turn['text']
     if windows:
-        retained = {t.get('segment') for t in result if not t.get('reaction')}
+        retained = {t.get('segment') for t in result if spoken(t)}
         for window in windows:
             if not norm(window['text']) and window['id'] not in retained:
                 result.append(dict(segment=window['id'], start=window['start'], end=window['end'],
@@ -449,7 +462,7 @@ def validate_summary(summary):
     return summary
 
 
-def publish(base, draft, dest, edition, summary=None):
+def publish(base, draft, dest, edition, summary=None, *, screen_share=None):
     if summary is not None and edition == '簡易版':
         summary = validate_summary(summary)
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
@@ -489,6 +502,10 @@ def publish(base, draft, dest, edition, summary=None):
             'reactions_reviewed': False,
         }
         metadata['initial'] = str(base.relative_to(recording))
+        if screen_share:
+            metadata['screen_share'] = screen_share
+        elif not any(turn.get('share') for turn in turns):
+            metadata.pop('screen_share', None)
         if edition == '詳細版':
             metadata['audio_reviewed'] = True
         save(stage/'metadata.json', metadata)

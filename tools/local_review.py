@@ -3,7 +3,7 @@ import json
 from review_pages import pages
 
 from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary, validate_notes
-from transcribe import norm
+from transcribe import norm, spoken
 from supplement import compare
 import local_reader
 
@@ -11,7 +11,7 @@ import local_reader
 def can_join(left, right):
     return (left.get('speaker') and left['speaker'] == right.get('speaker')
             and left['end'] <= right['start']
-            and all(norm(t['text']) and not t.get('overlap') and not t.get('reaction')
+            and all(norm(t['text']) and not t.get('overlap') and spoken(t)
                     for t in (left, right)))
 
 
@@ -41,7 +41,7 @@ def update(turns, reply, end, phase):
                 raise ValueError('表示済みの元の行番号を指定してください')
             i = int(key)-1
             t = proposed.setdefault(i,turns[i].copy())
-            if (not norm(t['text']) or t.get('reaction') or t['text'] == UNKNOWN_SOUND
+            if (not norm(t['text']) or not spoken(t) or t['text'] == UNKNOWN_SOUND
                     or not isinstance(value,str) or len(value.splitlines()) != 1
                     or not norm(value) or UNKNOWN_SOUND in value):
                 raise ValueError('本文のある行に話者名または訂正文を指定してください')
@@ -180,7 +180,7 @@ def blocks(turns):
     return groups
 
 
-def review(draft, stage, supplement=None, *, check=None, dictionary=None):
+def review(draft, stage, supplement=None, *, check=None, dictionary=None, share=None):
     turns = rows(draft/'transcript.jsonl')
     anchors = json.loads((draft/'speakers.json').read_text())
     # The read-through comes after the interactive passes; find out now whether it can run.
@@ -247,6 +247,14 @@ def review(draft, stage, supplement=None, *, check=None, dictionary=None):
     if check:
         check('誤認識訂正のための全文通読')
         check('誤認識の訂正反映')
+    if share:
+        status, turns = share(turns)
+        # 印で分かれた発言はつながない。
+        for left, right in zip(turns, turns[1:]):
+            if left.get('share'):
+                right.pop('join_previous', None)
+        if check:
+            check('画面共有の判定', skipped=status == 'not_applicable')
     summary = read_through(turns, stage, dictionary)
     if check:
         check('専任の担当による全体の通読')
@@ -255,7 +263,7 @@ def review(draft, stage, supplement=None, *, check=None, dictionary=None):
         if t.get('speaker_hint'):
             anchors.setdefault(t['speaker'],[])
     for name,times in list(anchors.items()):
-        spans = [(t['start'],t['end']) for t in turns if t['speaker']==name]
+        spans = [(t['start'],t['end']) for t in turns if t['speaker']==name and spoken(t)]
         if spans:
             anchors[name] = [at for at in times if any(a<=at<=b for a,b in spans)]
         else:

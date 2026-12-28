@@ -12,7 +12,7 @@ from improve import targets, write_draft
 from quality import gate, publish as install_output, install_tree, check, rows, review_notes, screen_path, screen_note
 from relisten import enhanced_dialogue, playback
 from reactions import REACTIONS
-from transcribe import AUDIO_JOIN, save, union, has_video
+from transcribe import AUDIO_JOIN, save, union, has_video, spoken
 
 
 def windows(duration, intervals):
@@ -36,7 +36,7 @@ def regroup(turns, selected, groups, a, b):
             raise ValueError('再分割には今回の連続した発言番号が必要です')
         old = [selected[i] for i in ids]
         segment = old[0]['segment']
-        if any(t.get('segment') != segment or t.get('reaction') or t.get('screens')
+        if any(t.get('segment') != segment or not spoken(t) or t.get('screens')
                or not a <= t['start'] < t['end'] <= b for t in old):
             raise ValueError('同じ認識区間の、原音を確認できた通常発言だけを指定してください')
         lo, hi = old[0]['start'], max(t['end'] for t in old)
@@ -85,7 +85,7 @@ def review_window(base, folder, info, turns, issues, a, b, enhanced):
                 raise RuntimeError('映像フレームなし')
         packet=dict(start=a,end=b,audio=str(sound),image=str(frame) if video else None,slow=False,enhanced=enhanced,
                     turns={i:[t['start'],t['end'],t['speaker'],t['text'],t.get('flags', [])] for i,t in selected.items()},
-                    segments={i:t.get('segment') for i,t in selected.items() if not t.get('reaction')},
+                    segments={i:t.get('segment') for i,t in selected.items() if spoken(t)},
                     speaker_hints={i:t['speaker_hint'] for i,t in selected.items() if t.get('speaker_hint')},
                     candidates={i:list(dict.fromkeys(v['text'] for v in t.get('alternatives',[]) if v['text']))
                                 for i,t in selected.items() if i in pending})
@@ -236,7 +236,7 @@ def final_review(draft, turns, info, folder):
 
 def restore_notes(turns, handoff):
     for old in handoff:
-        speech = [t for t in turns if not t.get('reaction')]
+        speech = [t for t in turns if spoken(t)]
         if not speech:
             raise ValueError('申し送りに対応する発話がありません')
         turn = max(speech, key=lambda t: (

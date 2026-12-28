@@ -10,7 +10,7 @@ from improve import targets
 from local_quality_review import output_version, recording_lock
 from quality import check, gate, install_release, review_notes, rows, write_draft
 from review import restore_notes, review_window, windows
-from transcribe import save
+from transcribe import save, spoken
 
 
 def review(recording, listen):
@@ -29,7 +29,7 @@ def review(recording, listen):
     representatives = {}
     for number in issues.pop('話者未確認', []):
         turn = turns[number - 1]
-        if turn.get('reaction'):
+        if not spoken(turn):
             continue
         name = turn['speaker']
         if not name or name.startswith(('話者', 'Speaker')):
