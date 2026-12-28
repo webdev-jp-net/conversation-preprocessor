@@ -98,6 +98,7 @@ class QualityTest(unittest.TestCase):
         save(output/'metadata.json', metadata)
         info = json.loads((self.base/'processing.json').read_text())
         info['duration'] = 6
+        info.pop('cer')  # 通常の録画は正解文との比較を持たない
         save(self.base/'processing.json', info)
         with patch('audio_review.review_window', return_value=None):
             with self.assertRaises(RuntimeError):
