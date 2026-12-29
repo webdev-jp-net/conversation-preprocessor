@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from local_review import review
 from quality import rows, write_draft
-from review import regroup, review_window
+from partial_listen_apply import regroup
 from supplement import compare, supplied
 
 
@@ -24,18 +24,6 @@ class MaterialTest(unittest.TestCase):
         self.group = dict(lines=[1,2],parts=[
             dict(start=1,end=1.8,speaker='甲',text='そうです。'),
             dict(start=1.8,end=3,speaker='乙',text='お見合い')])
-
-    def test_resegment_with_audio(self):
-        replies = [{'start':1,'regroup':[self.group]},
-                   {'start':1,'heard':True,'regroup':[self.group]}]
-        with patch('review.playback',return_value=b'sample'), patch('review.has_video',return_value=False), \
-                patch('sys.stdin',io.StringIO('\n'.join(map(json.dumps,replies)))), \
-                patch('sys.stdout',io.StringIO()) as output:
-            review_window(self.root,self.root,{},self.turns,{},1,3,False)
-        self.assertEqual(output.getvalue().count('CODEX_MEDIA '),2)
-        self.assertEqual(self.turns[1]['text'],'お見合い')
-        self.assertEqual(self.turns[0]['end'],1.8)
-        self.assertEqual(self.turns[1]['segment'],0)
 
     def test_merge_split_and_invalid_range(self):
         selected = dict(enumerate(self.turns,1))

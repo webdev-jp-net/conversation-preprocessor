@@ -7,15 +7,7 @@ from speakers import recording_tracks, review_speakers, revise_speakers, speaker
 from transcribe import save, spoken, union
 
 PENDING = '原音照合待ち'
-PER_TURN = ('聞き直し','話者未確認','重複候補')
-PER_GROUP = ('区間内の脱落候補','発話交替の欠落','発話欠落・対応ずれ')
-
-
-def targets(issues, turns):
-    ids = {n for key in PER_TURN for n in issues.get(key,[])}
-    groups = {i for key in PER_GROUP for i in issues.get(key,[])}
-    ids.update(n for n,t in enumerate(turns,1) if t.get('segment') in groups)
-    return sorted(ids)
+GAP = '［未収録］'
 
 
 def restore_missing(original, turns):
@@ -48,11 +40,11 @@ def restore_gaps(base, original, turns):
                     continue
                 if x-a>=.09999:
                     turns.append(dict(segment=row['id'],start=a,end=x,speaker='',
-                                      text='［未収録］',flags=['gap']))
+                                      text=GAP,flags=['gap']))
                 a=max(a,y)
             if b-a>=.09999:
                 turns.append(dict(segment=row['id'],start=a,end=b,speaker='',
-                                  text='［未収録］',flags=['gap']))
+                                  text=GAP,flags=['gap']))
     turns.sort(key=lambda t:t['start'])
 
 

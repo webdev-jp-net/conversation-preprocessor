@@ -105,7 +105,7 @@ class TwoPassTest(unittest.TestCase):
             checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
                        for line in result.stdout.splitlines()
                        if line.startswith('LOCAL_CHECKLIST - [x] ')]
-            expected = [step + ('（該当なし）' if step == '画面共有の判定' else '') for step in STEPS[:-1]]
+            expected = [step + ('（該当なし）' if step in ('画面共有の判定', '文字にできなかった声の聞き取り') else '') for step in STEPS[:-1]]
             self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
             self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
 
@@ -170,24 +170,6 @@ class TwoPassTest(unittest.TestCase):
             interrupted = run_review(dict(voices={'speaker_0':'名前太郎'}))
             self.assertNotEqual(interrupted.returncode, 0)
             self.assertIn('名前次郎', transcript.read_text())
-
-    def test_interrupted_review_cannot_publish_from_cli(self):
-        with tempfile.TemporaryDirectory() as td:
-            meeting = Path(td)
-            video = meeting/'source/recording.mp4'
-            video.parent.mkdir()
-            video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
-            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video)]
-            subprocess.run(command, check=True)
-            output = meeting/'output'
-            def snapshot():
-                return {p.name: p.read_bytes() for p in output.iterdir()}
-            before = snapshot()
-            review = [sys.executable, str(transcribe.ROOT/'tools/audio_review.py'), str(meeting), '--listen', '1']
-            result = subprocess.run(review, input='', capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn('CODEX_MEDIA', result.stdout)
-            self.assertEqual(snapshot(), before)
 
     def test_diagnosis_never_touches_a_recording(self):
         sample = transcribe.ROOT/'tests/fixtures/sample.mp4'

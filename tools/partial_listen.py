@@ -133,10 +133,14 @@ class AppServer:
 
 
 def listen(recording: Path, start: float, end: float) -> dict:
-    """Return Astra's independent hearing of the specified recording interval."""
+    """Hear an interval of a finished recording."""
     recording = Path(recording).resolve()
     metadata = json.loads((recording / 'output' / 'metadata.json').read_text())
-    base = recording / metadata['initial']
+    return hear(recording / metadata['initial'], start, end)
+
+
+def hear(base: Path, start: float, end: float) -> dict:
+    """Return Astra's independent hearing of the specified interval."""
     info = json.loads((base / 'processing.json').read_text())
     if not all(math.isfinite(value) for value in (start, end)):
         raise ValueError('開始・終了秒には有限の数値を指定してください')

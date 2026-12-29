@@ -410,6 +410,26 @@ def output_version(output):
                  for path in [output, *sorted(output.rglob('*'))])
 
 
+def revise_output(recording, edit):
+    """Edit a copy of the transcript, then replace the original only if it passes the check."""
+    output = recording/'output'
+    with recording_lock(recording):
+        version = output_version(output)
+        metadata = json.loads((output/'metadata.json').read_text())
+        base = recording/metadata['initial']
+        with tempfile.TemporaryDirectory(dir=base.parent) as temporary:
+            stage = Path(temporary)/'output'
+            shutil.copytree(output, stage)
+            edit(stage, base)
+            code = gate(base, stage, local_only=not metadata.get('audio_reviewed'))
+            if code:
+                return code
+            if output_version(output) != version:
+                raise RuntimeError('実行中に成果物が別の処理で更新されました')
+            install_release(stage, output)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description='既存の文字起こしを査読し、品質を改善する')
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')

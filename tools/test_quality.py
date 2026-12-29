@@ -84,28 +84,42 @@ class QualityTest(unittest.TestCase):
         self.write()
         self.assertIn('発話欠落・対応ずれ',check(self.base,self.draft))
 
-    def test_replace_release_only_after_success(self):
+    def test_audio_review_is_finished_only_when_no_doubt_remains(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
         from unittest.mock import patch
         from audio_review import review
-
-        recording = self.base.parent
-        output = recording/'output'
-        (recording/'work').mkdir()
-        shutil.copytree(self.draft, output)
-        metadata = dict(initial='initial', audio_reviewed=False, reactions_reviewed=True)
-        save(output/'metadata.json', metadata)
+        output = self.base.parent/'output'
         info = json.loads((self.base/'processing.json').read_text())
-        info['duration'] = 6
         info.pop('cer')  # 通常の録画は正解文との比較を持たない
         save(self.base/'processing.json', info)
-        with patch('audio_review.review_window', return_value=None):
-            with self.assertRaises(RuntimeError):
-                review(recording, [1])
-        self.assertEqual(json.loads((output/'metadata.json').read_text()), metadata)
-        with patch('audio_review.review_window', return_value={}), patch('audio_review.has_video', return_value=False):
-            self.assertEqual(review(recording, [1]), 0)
-        metadata['audio_reviewed'] = True
-        self.assertEqual(json.loads((output/'metadata.json').read_text()), metadata)
+        doubts = (dict(notes=[{'category': '本文・辞書', 'detail': '語を原音で確認する'}]),
+                  dict(notes=[{'category': '話者', 'detail': '声を確認する'}]),
+                  dict(flags=['話者照合待ち']), dict(speaker=''))
+        settled = dict(speaker='', notes=[{'category': '話者', 'detail': '原音確認済み。画面と声では決まらない'}])
+        original = dict(self.turns[0])
+        for change, code in (*((doubt, 2) for doubt in doubts), (settled, 0), ({}, 0)):
+            with self.subTest(change=change):
+                self.turns[0] = dict(original, **change)
+                self.write()
+                shutil.rmtree(output, ignore_errors=True)
+                shutil.copytree(self.draft, output)
+                save(output/'metadata.json', dict(initial='initial', audio_reviewed=False, reactions_reviewed=True))
+                save(output/'speakers.json', {'Kyoko': [1.0]} if self.turns[0]['speaker'] else {})
+                with redirect_stdout(StringIO()) as shown, patch('audio_review.recording_tracks', return_value=[(1., 2., 'speaker_0')]):
+                    self.assertEqual(review(self.base.parent), code)
+                self.assertEqual('残り1件' in shown.getvalue(), code == 2)
+                self.assertEqual(json.loads((output/'metadata.json').read_text()),
+                                 dict(initial='initial', audio_reviewed=code == 0, reactions_reviewed=True))
+
+    def test_missing_words_are_filled_and_read_before_other_doubts(self):
+        from unittest.mock import patch
+        from audio_review import remaining
+        doubt = dict(self.turns[0], flags=['話者照合待ち'])
+        unknown = dict(self.turns[0], start=5.85, end=5.9, speaker='', text='［判別不明音］')
+        with patch('audio_review.recording_tracks', return_value=[]):
+            self.assertEqual([item['line'] for item in remaining(self.base, [doubt, unknown])], [2])
+            self.assertEqual([item['line'] for item in remaining(self.base, [doubt])], [1])
 
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
@@ -146,28 +160,6 @@ class QualityTest(unittest.TestCase):
                 resume()
         self.assertEqual((draft/'transcript.md').read_text(), '保持')
         self.assertEqual(set(work.iterdir()), {base, draft})
-
-    def test_screen_release(self):
-        from io import StringIO
-        from unittest.mock import patch
-        from review import final_review
-        from quality import rows
-
-        work = self.base.parent/'work'
-        work.mkdir()
-        replies = [
-            {'preview': [1, 2]},
-            {'screens': {'1': [{'at': 1}, {'at': 2, 'cursor': [12, 18]}]}, 'done': True},
-        ]
-        info = json.loads((self.base/'processing.json').read_text())
-        turns = rows(self.draft/'transcript.jsonl')
-        with patch('sys.stdin', StringIO('\n'.join(map(json.dumps, replies)))):
-            output = final_review(self.draft, turns, info, work)
-        for at in (1000, 2000):
-            name = f'screens/{at}.png'
-            self.assertIn(name, (output/'transcript.md').read_text())
-            self.assertTrue((output/name).is_file())
-        self.assertEqual((output/'transcript.srt').read_bytes(), (self.draft/'transcript.srt').read_bytes())
 
     def test_screen_timing(self):
         self.turns[0]['screens'] = [{'at': .5}, {'at': 1}, {'at': 5.822}]

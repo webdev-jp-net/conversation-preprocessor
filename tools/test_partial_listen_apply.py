@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import partial_listen_apply
 from quality import UNKNOWN_SOUND, rows, write_draft
 from partial_listen_apply import apply, replace
 
@@ -35,6 +34,32 @@ class ReplaceTest(unittest.TestCase):
         old = turns()
         self.assertEqual(replace(old, 2, []), [old[0], old[2]])
 
+    def test_line_waiting_for_the_original_sound_is_corrected(self):
+        waiting = [{'category': '本文・辞書', 'detail': '語を原音で確認する'}]
+        old = turns()
+        old[2].update(voice='speaker_1', join_previous=True, notes=waiting)
+        part = dict(start=5., end=6., speaker='乙', text='次の駅です。', notes=[])
+        new = replace(old, 3, [part])
+        self.assertEqual((new[2]['text'], new[2]['voice'], new[2]['join_previous']), ('次の駅です。', 'speaker_1', True))
+        self.assertNotIn('notes', new[2])
+        old[2]['overlap'] = True
+        self.assertTrue(replace(old, 3, [part])[2]['overlap'])
+        with self.assertRaises(ValueError):
+            replace(old, 3, [])
+        old[2]['notes'] = [{'category': '本文・辞書', 'detail': '原音確認済み。以後は文脈で判断する'}]
+        with self.assertRaises(ValueError):
+            replace(old, 3, [part])
+
+    def test_confirmed_speaker_clears_the_pending_mark(self):
+        old = turns()
+        old[2].update(speaker='', flags=['話者照合待ち'], screens=[{'at': 5.5}])
+        part = dict(start=5., end=6., speaker='乙', text='次です。')
+        new = replace(old, 3, [part])[2]
+        self.assertEqual((new['speaker'], new['flags'], new['screens']), ('乙', [], [{'at': 5.5}]))
+        old[2]['screens'] = [{'at': 4.8}, {'at': 5.7}, {'at': 7}]
+        first, second = replace(old, 3, [dict(part, end=5.5), dict(part, start=5.5, speaker='甲')])[2:]
+        self.assertEqual((first['screens'], second['screens']), ([{'at': 4.8}], [{'at': 5.7}, {'at': 7}]))
+
     def test_unknown_speaker_is_accepted(self):
         new = replace(turns(), 2, [dict(start=2., end=4., speaker='', text='うん。')])
         self.assertEqual((new[1]['speaker'], new[1]['text']), ('', 'うん。'))
@@ -58,14 +83,15 @@ class ApplyTest(unittest.TestCase):
                 output.mkdir()
                 (recording/'work/local-only/initial').mkdir(parents=True)
                 write_draft(output, turns())
-                (output/'speakers.json').write_text('{"甲": []}')
+                (output/'speakers.json').write_text('{"甲": [0.5], "丙": [3.0]}')
                 (output/'metadata.json').write_text(json.dumps({'initial': 'work/local-only/initial'}))
-                with patch.object(partial_listen_apply, 'gate', return_value=code):
+                with patch('local_quality_review.gate', return_value=code):
                     self.assertEqual(apply(recording, 2, PARTS), code)
                 self.assertEqual(len(rows(output/'transcript.jsonl')), 3 if code else 4)
                 self.assertEqual('うん。' in (output/'transcript.md').read_text(), not code)
                 self.assertEqual('うん。' in (output/'transcript.srt').read_text(), not code)
-                self.assertEqual('乙' in json.loads((output/'speakers.json').read_text()), not code)
+                self.assertEqual(json.loads((output/'speakers.json').read_text()),
+                                 {'甲': [0.5], '丙': [3.0]} if code else {'甲': [0.5], '乙': []})
 
 
 if __name__ == '__main__':

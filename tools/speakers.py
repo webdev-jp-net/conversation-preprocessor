@@ -7,6 +7,7 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from drive_media import media
+from quality import SPEAKER_PENDING
 from review_pages import pages
 
 from transcribe import HOME, SPEECH, run, has_video, spoken
@@ -265,8 +266,42 @@ def revise_speakers(base, turns, anchors, spans=None, names=None):
                     anchors[name] = [at for at in times if a<=at<b]
         if name and anchors.get(name):
             turn['speaker'] = name
-            if '話者照合待ち' not in turn['flags']:
-                turn['flags'].append('話者照合待ち')
+            if SPEAKER_PENDING not in turn['flags']:
+                turn['flags'].append(SPEAKER_PENDING)
+
+
+def voice_owners(turns):
+    """Map each voice to the name most of its turns carry, once more than one turn agrees."""
+    names: dict[str, Counter[str]] = defaultdict(Counter)
+    for turn in turns:
+        if turn.get('voice') and turn.get('speaker') and turn['speaker'] != turn['voice']:
+            names[turn['voice']][turn['speaker']] += 1
+    top = {voice: votes.most_common(1)[0] for voice, votes in names.items()}
+    return {voice: name for voice, (name, count) in top.items() if count > 1}
+
+
+def voices_in(turn, spans, owners):
+    """Return who was heard when in this turn, by name where the voice is known."""
+    return [[a, b, owners.get(v, v)] for a, b, v in spans if a < turn['end'] and turn['start'] < b]
+
+
+def prune_anchors(turns, anchors):
+    """Keep only confirmed times that still lie inside a turn of that speaker."""
+    for name in list(anchors):
+        intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
+        if intervals:
+            anchors[name] = [at for at in anchors[name] if any(a <= at <= b for a, b in intervals)]
+        else:
+            del anchors[name]
+
+
+def clear_settled_marks(turns):
+    """通読で決めた名前が、その声の持ち主とも一致する行から話者照合待ちの印を外す。"""
+    owners = voice_owners(turns)
+    for turn in turns:
+        if (turn.get('speaker') and owners.get(turn.get('voice')) == turn['speaker']
+                and SPEAKER_PENDING in turn.get('flags', [])):
+            turn['flags'].remove(SPEAKER_PENDING)
 
 
 def review_speakers(turns, anchors):
@@ -322,10 +357,5 @@ def review_speakers(turns, anchors):
             turn['speaker'] = hint or turn.get('voice', '')
             if hint:
                 anchors.setdefault(hint, [])
-    # Preserve only real OCR observations still inside a turn of that speaker.
-    for name in list(anchors):
-        intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
-        if intervals:
-            anchors[name] = [at for at in anchors[name] if any(a <= at <= b for a, b in intervals)]
-        else:
-            del anchors[name]
+    clear_settled_marks(turns)
+    prune_anchors(turns, anchors)

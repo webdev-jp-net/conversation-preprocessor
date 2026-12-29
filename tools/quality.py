@@ -20,6 +20,7 @@ def rows(path):
 
 
 NOTE_CATEGORIES = ('話者', '区切り', '本文・辞書')
+HEARD = '原音確認済み'  # この語で始まる申し送りは、音で確かめ終えたことを示す
 
 
 def validate_notes(notes):
@@ -95,6 +96,24 @@ def screen_note(screen, turn):
 
 
 UNKNOWN_SOUND = '［判別不明音］'
+
+SPEAKER_PENDING = '話者照合待ち'
+
+
+def open_notes(turn):
+    return [note for note in turn.get('notes', []) if not note['detail'].startswith(HEARD)]
+
+
+def needs_check(turn):
+    """音声判定で、1行ずつ確かめる行かどうか。"""
+    return (turn['text'] == UNKNOWN_SOUND or bool(open_notes(turn)) or bool(turn.get('flags'))
+            or spoken(turn) and not turn.get('speaker') and not checked(turn))
+
+
+def checked(turn):
+    return any(note['detail'].startswith(HEARD) for note in turn.get('notes', []))
+
+
 SHARE_TEXT = {'start': '［画面共有開始］', 'end': '［画面共有終了］'}
 
 
@@ -462,7 +481,7 @@ def validate_summary(summary):
     return summary
 
 
-def publish(base, draft, dest, summary=None, *, screen_share=None):
+def publish(base, draft, dest, summary=None, *, screen_share=None, marked=False):
     if summary is not None:
         summary = validate_summary(summary)
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
@@ -472,7 +491,8 @@ def publish(base, draft, dest, summary=None, *, screen_share=None):
         stage=Path(temp)/'release'
         stage.mkdir()
         original = rows(draft/'transcript.jsonl')
-        windows = rows(base/'transcript.jsonl')
+        # 聞き取りまで済んだ下書きには、必要な印がすでに入っている。
+        windows = [] if marked else rows(base/'transcript.jsonl')
         turns = publication_turns(original, windows)
         if turns == original:
             for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:

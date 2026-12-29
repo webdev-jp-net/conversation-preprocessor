@@ -45,6 +45,16 @@ class ImproveTest(unittest.TestCase):
         self.assertEqual(anchors, {'名前太郎':[], 'ジョン':[]})
         self.assertEqual(turns[2]['voice'], 'speaker_0')
 
+    def test_settled_speakers_lose_the_pending_mark(self):
+        def turn(voice, speaker=''):
+            return dict(start=0, end=1, text='はい', speaker=speaker, voice=voice, flags=['話者照合待ち', '別の印'])
+        turns = [turn('speaker_0', '名前太郎'), turn('speaker_0', '名前太郎'), turn('speaker_0', 'ジョン'),
+                 turn('speaker_1', 'ジョン'), turn('speaker_2'), turn('speaker_2')]
+        with patch('sys.stdin', io.StringIO('{"done":true}\n')), patch('sys.stdout', io.StringIO()):
+            review_speakers(turns, {})
+        self.assertEqual(['話者照合待ち' in t['flags'] for t in turns], [False, False, True, True, True, True])
+        self.assertTrue(all('別の印' in t['flags'] for t in turns))
+
     def test_restore(self):
         turns: list[dict]=[]
         restore_missing([dict(self.turn,id=0)],turns)

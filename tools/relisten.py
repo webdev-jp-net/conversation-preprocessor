@@ -1,40 +1,9 @@
-"""Play back and enhance original audio for review."""
-import hashlib
+"""Play back original audio for review."""
 import json
-import tempfile
 from pathlib import Path
 from drive_media import media
 
-from transcribe import AUDIO_JOIN, DIALOGUE, union, SPEECH, run
-
-
-def enhanced_dialogue(base, info, a, b):
-    """One RE-USE pass per audio range. Reuse the clip and transcript on resume."""
-    wav=base/'evidence/mono.wav'
-    start=max(a,info['offset'])
-    if not start < b <= info['duration']:
-        raise ValueError((a,b))
-    key=json.dumps([info.get('run_key'),wav.stat().st_mtime_ns,start,b,DIALOGUE])
-    folder=base.parent/'enhanced-dialogue'/hashlib.sha256(key.encode()).hexdigest()
-    folder.mkdir(parents=True,exist_ok=True)
-    clean=folder/'enhanced.wav'
-    result=folder/'dialogue.json'
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        raw=Path(tmp)/'raw.wav'
-        if not clean.exists():
-            run('ffmpeg','-v','error','-ss',start-info['offset'],'-i',wav,'-t',b-start,raw)
-            enhanced=Path(tmp)/'enhanced.wav'
-            run(SPEECH,'enhance','re-use','--device','cpu',raw,'-o',enhanced)
-            enhanced.replace(clean)
-        if not result.exists():
-            data=json.loads(run(SPEECH,'asr',DIALOGUE,'--device','cpu','--format','json',clean))
-            if data.get('stop')!='complete':
-                raise RuntimeError(f'{DIALOGUE} {start}-{b}')
-            candidate=Path(tmp)/'dialogue.json'
-            candidate.write_text(json.dumps(dict(model=DIALOGUE,start=start,end=b,
-                audio=str(clean.resolve()),text=data['text']),ensure_ascii=False))
-            candidate.replace(result)
-    return json.loads(result.read_text())
+from transcribe import AUDIO_JOIN, union
 
 
 def playback(base: Path, intervals, slow=False):

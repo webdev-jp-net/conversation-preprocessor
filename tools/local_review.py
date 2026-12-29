@@ -180,11 +180,15 @@ def blocks(turns):
     return groups
 
 
-def review(draft, stage, supplement=None, *, check=None, dictionary=None, share=None):
+def review(draft, stage, supplement=None, *, check=None, dictionary=None, share=None, listen=None):
     turns = rows(draft/'transcript.jsonl')
     anchors = json.loads((draft/'speakers.json').read_text())
     # The read-through comes after the interactive passes; find out now whether it can run.
     local_reader.ready()
+    if listen:
+        turns, needed = listen(turns)
+        if check:
+            check('文字にできなかった声の聞き取り', skipped=not needed)
     for left,right in zip(turns,turns[1:]):
         right.pop('join_previous', None)
         if (can_join(left,right) and right['start'] - left['end'] <= 0.5

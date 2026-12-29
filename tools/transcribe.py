@@ -273,6 +273,7 @@ def complete(base, draft, dest, work, args):
     with tempfile.TemporaryDirectory(dir=work) as temp:
         checked, summary = dest, None
         if checklist:
+            from local_listen import fill
             from local_review import review
             checked = Path(temp)
             from screen_share import apply, judge
@@ -282,7 +283,8 @@ def complete(base, draft, dest, work, args):
                 with tempfile.TemporaryDirectory(dir=work) as folder:
                     shared, marks = judge(base, turns, Path(folder))
                 return shared, apply(turns, marks)
-            summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary, share=share)
+            summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary, share=share,
+                             listen=lambda turns: fill(base, turns))
             checklist.require('申し送りの消し忘れ確認')
         if checklist:
             from local_quality_review import before_report
@@ -294,7 +296,7 @@ def complete(base, draft, dest, work, args):
                 checklist.check('申し送りの消し忘れ確認')
                 checklist.check('成果物の機械検査')
                 checklist.require('成果物の出力')
-            publish(base, checked, output, summary, screen_share=shared)
+            publish(base, checked, output, summary, screen_share=shared, marked=checklist is not None)
             print(output)
             if checklist:
                 from local_quality_review import completed
