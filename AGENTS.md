@@ -10,6 +10,7 @@ Google Drive にアクセスする場合は、フォルダの確認を含め、�
 - シリーズの登録、台帳の更新、所在の確認は [台帳の運用](docs/catalog/RUNBOOK.md)。
 - 「文字起こしをして」は[文字起こしの手順](docs/transcription/LOCAL.md)と[話者判定の周回](docs/transcription/SPEAKERS.md)に従い、`--local-only --speaker-review` で進める。音声のみの素材も扱う。補助書き起こしは任意で、正解文に指定しない。
 - 既存の文字起こしの「音声判定」「原音照合」は[音声判定](docs/transcription/RUNBOOK.md#音声判定)に従う。GPT-6.3 Astraで原音を直接確認できない場合はその旨を伝え、既存の成果物を維持する。
+- 録画の1区間で何が聞こえるかだけを確かめる場合は[区間の原音確認](docs/transcription/RUNBOOK.md#区間の原音確認)に従う。文字起こしは変更しない。
 - 画面共有判定は[画面共有判定の手順](docs/transcription/RUNBOOK.md#画面共有判定)に従う。通常の文字起こしには標準で含まれる。
 - リアクション判定は[リアクション判定の手順](docs/transcription/RUNBOOK.md#リアクション判定)に従う。各判定の印は実施記録として扱う。
 

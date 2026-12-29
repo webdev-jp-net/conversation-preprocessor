@@ -1,0 +1,114 @@
+"""Checks for the single-interval Astra hearing, without starting Codex."""
+import base64
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import spot_audio_review as spot
+
+
+class FakeServer:
+    answers: list[dict] = []
+    calls: list[tuple] = []
+
+    def __init__(self):
+        type(self).calls = []
+
+    def call(self, method, params):
+        self.calls.append((method, params))
+        if method == 'account/read':
+            return {'account': {'type': 'chatgpt'}}
+        if method == 'thread/start':
+            return {'thread': {'id': 'thread'}}
+        return {}
+
+    def send(self, message):
+        pass
+
+    def complete_turn(self, thread, wav):
+        self.calls.append(('turn', wav))
+        return spot.validate_result(self.answers.pop(0))
+
+    def close(self):
+        pass
+
+
+class SpotAudioReviewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.recording = Path(tmp.name)
+        base = self.recording / 'initial'
+        (self.recording / 'output').mkdir()
+        base.mkdir()
+        (self.recording / 'output/metadata.json').write_text(json.dumps({'initial': 'initial'}))
+        (base / 'processing.json').write_text(json.dumps({'duration': 60}))
+
+    def review(self, answers, start=10.0, end=12.0):
+        FakeServer.answers = list(answers)
+        heard = []
+
+        def playback(base, intervals):
+            heard.append(intervals[0])
+            return b'RIFF'
+
+        with patch.object(spot, 'AppServer', FakeServer), patch.object(spot, 'playback', playback):
+            return spot.review_spot(self.recording, start, end), heard
+
+    def test_returns_the_heard_sound_for_the_interval(self):
+        result, heard = self.review([{'text': 'ガッ', 'start_cut': False, 'end_cut': False}])
+        self.assertEqual(result, {'text': 'ガッ', 'start': 10.0, 'end': 12.0})
+        self.assertEqual(heard, [(10.0, 12.0)])
+
+    def test_widens_only_the_cut_side(self):
+        result, heard = self.review([
+            {'text': 'うん', 'start_cut': True, 'end_cut': False},
+            {'text': 'うーん、うん', 'start_cut': False, 'end_cut': False},
+        ])
+        self.assertEqual(result, {'text': 'うーん、うん', 'start': 9.0, 'end': 12.0})
+        self.assertEqual(heard, [(10.0, 12.0), (9.0, 12.0)])
+
+    def test_thread_inherits_no_instructions_or_tools(self):
+        self.review([{'text': '無音', 'start_cut': False, 'end_cut': False}])
+        params = dict(FakeServer.calls)['thread/start']
+        self.assertEqual(params['model'], 'gpt-6.3-astra')
+        self.assertTrue(params['ephemeral'] and params['isolatedDynamicTools'])
+        self.assertEqual((params['dynamicTools'], params['environments']), ([], []))
+        self.assertNotIn('cwd', params)
+        self.assertNotIn('sandbox', params)
+
+    def test_rejects_an_evasive_answer(self):
+        for text in ('判別不明', '聞き取れない。', '［不明］', ' '):
+            with self.assertRaises(ValueError):
+                spot.validate_result({'text': text, 'start_cut': False, 'end_cut': False})
+
+    def test_rejects_an_interval_outside_the_recording(self):
+        with self.assertRaises(ValueError):
+            self.review([], start=59, end=61)
+
+    def test_audio_is_sent_inline_without_a_file(self):
+        server = spot.AppServer.__new__(spot.AppServer)
+        server.pending = [
+            {'method': 'item/agentMessage/delta', 'params': {'threadId': 't', 'delta': json.dumps(
+                {'text': 'ボコっ', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
+            {'method': 'turn/completed', 'params': {'threadId': 't', 'turn': {'status': 'completed'}}},
+        ]
+        sent = {}
+        server.call = lambda method, params: sent.update(params)
+        self.assertEqual(server.complete_turn('t', b'RIFFdata')['text'], 'ボコっ')
+        audio = sent['input'][1]
+        self.assertEqual(audio, {'type': 'audio', 'url': 'data:audio/wav;base64,' + base64.b64encode(b'RIFFdata').decode()})
+        self.assertEqual(sent['outputSchema'], spot.OUTPUT_SCHEMA)
+
+    def test_finds_codex_outside_path(self):
+        with tempfile.NamedTemporaryFile() as app, patch.object(spot.shutil, 'which', return_value=None):
+            with patch.object(spot, 'CODEX_APP', app.name):
+                self.assertEqual(spot.codex_command(), app.name)
+            with patch.object(spot, 'CODEX_APP', app.name + '.missing'), self.assertRaises(RuntimeError):
+                spot.codex_command()
+
+
+if __name__ == '__main__':
+    unittest.main()
