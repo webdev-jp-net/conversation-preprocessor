@@ -16,8 +16,8 @@ def turns():
             dict(segment=2, start=5., end=6., speaker='乙', text='次です。', flags=[])]
 
 
-NOTE = [{'category': '本文・辞書', 'detail': '原音確認済み。Astra の返答「そう。」のまま記載。以後は文脈で判断する'}]
-PARTS = [dict(start=2., end=3., speaker='甲', text='そう。', unsure=True),
+NOTE = [{'category': '話者', 'detail': '声を確認する'}]
+PARTS = [dict(start=2., end=3., speaker='甲', text='そう。', notes=NOTE),
          dict(start=3., end=4., speaker='乙', text='うん。')]
 
 
@@ -44,7 +44,7 @@ class ReplaceTest(unittest.TestCase):
         for line, parts in ((1, [dict(good, start=0., end=1.)]), (0, [good]), (4, [good]), (1, []),
                             (2, [dict(good, end=3.)]), (2, [dict(good, text='')]),
                             (2, [dict(good, text=UNKNOWN_SOUND)]), (2, [dict(good, text='あ\nい')]),
-                            (2, [dict(good, notes=NOTE)]), (2, [dict(good, unsure='はい')])):
+                            (2, [dict(good, notes=[{'category': '別'}])])):
             with self.subTest(line=line, parts=parts), self.assertRaises(ValueError):
                 replace(turns(), line, parts)
 
