@@ -78,13 +78,13 @@ class ShareMarksTest(unittest.TestCase):
         output = self.base.parent/'output'
         def verdict():
             return json.loads((output/'metadata.json').read_text()).get('screen_share')
-        publish(self.base, self.draft, output, '簡易版', screen_share='none')
+        publish(self.base, self.draft, output, screen_share='none')
         self.assertEqual(verdict(), 'none')
-        publish(self.base, self.draft, output, '簡易版')
+        publish(self.base, self.draft, output)
         self.assertIsNone(verdict())
         self.turns += [mark('start', 1.0)]
         self.write()
-        publish(self.base, self.draft, output, '簡易版', screen_share='marked')
+        publish(self.base, self.draft, output, screen_share='marked')
         self.assertEqual(verdict(), 'marked')
         self.assertEqual([t.get('share') for t in rows(output/'transcript.jsonl')], [None, 'start'])
 

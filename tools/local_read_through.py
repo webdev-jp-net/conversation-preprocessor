@@ -1,4 +1,4 @@
-"""Send the fixed read-through instructions to a finished local edition."""
+"""Send the fixed read-through instructions to a finished transcript."""
 import argparse
 import json
 import shutil
@@ -12,7 +12,7 @@ from quality import gate, install_release, rows, write_draft
 
 
 def main():
-    parser = argparse.ArgumentParser(description='通読改善: できあがった簡易版の全体を通読して直す')
+    parser = argparse.ArgumentParser(description='通読改善: できあがった文字起こしの全体を通読して直す')
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     recording = parser.parse_args().recording.resolve()
     output = recording/'output'

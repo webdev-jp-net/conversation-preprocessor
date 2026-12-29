@@ -108,8 +108,6 @@ def process(args,out,log):
     models=MODELS[::-1] if args.audit else [DIALOGUE]
     if getattr(args,'resume_audio',False) and log.get('models') and not args.audit:
         models=log['models']
-    if getattr(args, 'local_only', False):
-        log['edition'] = '簡易版'
     src=args.video.resolve(strict=True)
     resume=getattr(args,"resume_audio",False)
     stream=None if resume else media(str(src))
@@ -368,7 +366,7 @@ def complete(base, draft, dest, work, args):
                     checklist.check('申し送りの消し忘れ確認')
                     checklist.check('成果物の機械検査')
                     checklist.require('成果物の出力')
-                publish(base, checked, output, '簡易版', summary, screen_share=shared)
+                publish(base, checked, output, summary, screen_share=shared)
                 print(output)
                 if checklist:
                     from local_quality_review import completed
@@ -403,7 +401,7 @@ if __name__=='__main__':
     p.add_argument('--supplement',type=Path,help='任意の補助書き起こし')
     p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
-    p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に簡易版を出力')
+    p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に文字起こしを出力')
     p.add_argument('--speaker-review', action='store_true', help='エージェントと対話して話者名を判定')
     p.add_argument('--audit',action='store_true')
     p.add_argument('--initial-only',action='store_true',help='診断用。初回認識のみ実行')
@@ -434,7 +432,7 @@ if __name__=='__main__':
             p.error('同名の別録画があります。出力先を指定してください')
         stat=video.stat()
         changed=prior.get('source_stat') and prior['source_stat']!=[stat.st_size,stat.st_mtime_ns]
-        if changed or (args.local_only and prior and prior.get("edition") != "簡易版"):
+        if changed:
             if args.resume_audio:
                 p.error('録画または認識条件が変更されているため以前の音声は再利用できません')
             refresh_source(base, args)

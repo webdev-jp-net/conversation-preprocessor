@@ -66,7 +66,7 @@ class QualityTest(unittest.TestCase):
         for local in (True, False):
             self.assertEqual(gate(self.base,self.draft,self.ref,local_only=local),0)
         output = self.base.parent/'output'
-        publish(self.base,self.draft,output,'簡易版')
+        publish(self.base,self.draft,output)
         result = rows(output/'transcript.jsonl')
         self.assertEqual([t['text'] for t in result], [self.turns[0]['text']+'?', '［判別不明音］'])
         self.assertEqual((result[1]['start'],result[1]['end'],result[1]['speaker']), (5.9,6.1,''))
@@ -75,8 +75,6 @@ class QualityTest(unittest.TestCase):
             self.assertEqual(text.count('［判別不明音］'),1)
             self.assertNotIn('話者未特定',text)
         self.assertFalse(has_blockers(check(self.base,output,self.ref)))
-        publish(self.base,self.draft,output,'詳細版')
-        self.assertNotIn('［判別不明音］', (output/'transcript.md').read_text())
         self.turns[0]['text'] = ''
         self.write()
         self.assertTrue(has_blockers(check(self.base,self.draft)))

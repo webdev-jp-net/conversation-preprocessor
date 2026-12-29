@@ -1,6 +1,6 @@
 # シリーズ辞書
 
-シリーズ直下の `recordings/<シリーズID>/dictionary.tsv` を簡易版・詳細版で共用する。形式は [辞書の例](../../catalog/dictionary.example.tsv) の3列（表記、読み、種別）。実データは Git 管理対象外。
+シリーズ直下の `recordings/<シリーズID>/dictionary.tsv` を文字起こしと音声判定で共用する。形式は [辞書の例](../../catalog/dictionary.example.tsv) の3列（表記、読み、種別）。実データは Git 管理対象外。
 
 一次認識後・話者判定前の `DICTIONARY_READ` で辞書全文を参照して `{"read":true}` を返す。人名の判定と本文の誤認識訂正に利用する。参照時に `DICTIONARY_MATCH_HINTS` が正式表記（英字を含む）、カタカナ読み、ひらがな読みを自動表示する。本文を通読し、各表記の可能性と会話の文脈を照合する。検索だけで通読を省略しない。今回の会話の文脈を根拠に判断する。辞書未作成なら参照は該当なしで進む。
 

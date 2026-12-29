@@ -83,7 +83,7 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(set(work.iterdir()), {base, work/'listening-sample.jsonl'})
             self.assertEqual(json.loads((base/'processing.json').read_text())['status'], 'complete')
 
-    def test_audio_only_editions(self):
+    def test_audio_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             audio = root/'source/recording.m4a'

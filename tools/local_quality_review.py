@@ -44,7 +44,7 @@ def send(label, payload):
 def report_issues():
     """Capture actual report-worthy issues before publication."""
     while True:
-        print('LOCAL_REPORT_CHECK 実際の失敗・未完了・未解決の品質問題を issues に列挙。簡易版固有の制約は対象外。問題がなければ空配列。', flush=True)
+        print('LOCAL_REPORT_CHECK 実際の失敗・未完了・未解決の品質問題を issues に列挙。文字起こしの仕様上の制約は対象外。問題がなければ空配列。', flush=True)
         try:
             reply = json.loads(input())
             if (isinstance(reply, dict) and reply.keys() == {'issues'} and
@@ -411,7 +411,7 @@ def output_version(output):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='既存の簡易版を査読し、品質を改善する')
+    parser = argparse.ArgumentParser(description='既存の文字起こしを査読し、品質を改善する')
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     parser.add_argument('--max-rounds', type=int, default=MAX_ROUNDS, help='査読の周回の上限')
     args = parser.parse_args()

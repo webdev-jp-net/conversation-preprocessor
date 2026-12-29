@@ -462,8 +462,8 @@ def validate_summary(summary):
     return summary
 
 
-def publish(base, draft, dest, edition, summary=None, *, screen_share=None):
-    if summary is not None and edition == '簡易版':
+def publish(base, draft, dest, summary=None, *, screen_share=None):
+    if summary is not None:
         summary = validate_summary(summary)
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
         raise ValueError('入力データを含む出力先は置き換えられません')
@@ -472,7 +472,7 @@ def publish(base, draft, dest, edition, summary=None, *, screen_share=None):
         stage=Path(temp)/'release'
         stage.mkdir()
         original = rows(draft/'transcript.jsonl')
-        windows = rows(base/'transcript.jsonl') if edition == '簡易版' else []
+        windows = rows(base/'transcript.jsonl')
         turns = publication_turns(original, windows)
         if turns == original:
             for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:
@@ -506,8 +506,6 @@ def publish(base, draft, dest, edition, summary=None, *, screen_share=None):
             metadata['screen_share'] = screen_share
         elif not any(turn.get('share') for turn in turns):
             metadata.pop('screen_share', None)
-        if edition == '詳細版':
-            metadata['audio_reviewed'] = True
         save(stage/'metadata.json', metadata)
         install_release(stage, dest)
 
