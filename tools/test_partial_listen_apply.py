@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import spot_apply
+import partial_listen_apply
 from quality import UNKNOWN_SOUND, rows, write_draft
-from spot_apply import apply, replace
+from partial_listen_apply import apply, replace
 
 
 def turns():
@@ -60,7 +60,7 @@ class ApplyTest(unittest.TestCase):
                 write_draft(output, turns())
                 (output/'speakers.json').write_text('{"甲": []}')
                 (output/'metadata.json').write_text(json.dumps({'initial': 'work/local-only/initial'}))
-                with patch.object(spot_apply, 'gate', return_value=code):
+                with patch.object(partial_listen_apply, 'gate', return_value=code):
                     self.assertEqual(apply(recording, 2, PARTS), code)
                 self.assertEqual(len(rows(output/'transcript.jsonl')), 3 if code else 4)
                 self.assertEqual('うん。' in (output/'transcript.md').read_text(), not code)

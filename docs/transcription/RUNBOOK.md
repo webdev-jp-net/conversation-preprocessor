@@ -26,12 +26,12 @@ Codex は上のコマンドを exec_command の tty=true で起動し、終了�
 2. 原音の再生には `{"replay":true}`、原音で判断できない場合は `{"enhance":true}` と改行を送る。返された enhanced_dialogue.text と強調音声を原音に照らし、確認できた部分だけ訂正する。さらに短く切る場合は `python3 tools/relisten.py "$base" 開始秒 終了秒` の標準出力を音声として再生する。短く切ってもツールが音声を渡せない場合は `{"audio_unavailable":true,"start":0}` と改行を送る。start には受け取った開始秒を使う。結果は下書きに留まる。
 3. 照合した区間ごとに Codex 自身が write_stdin で JSON 1 行と改行を返す。例は `{"heard":true,"start":0,"edits":{"1":{"text":"おはようございます。","flags":[]}}}`。start は受け取った開始秒を使う。訂正がなければ edits は省略する。未解決の注記やフラグは残す。話者を訂正するときは speaker に表示名、anchors にその人の照合秒を名前ごとの配列で指定する。抜けた発話は insert 配列に segment、start、end、speaker、text、flags を持つ行として追加する。同時発話は後の行に overlap=true を付ける。
 
-## 区間の原音確認
+## 部分聞き取り
 
 録画の1区間で聞こえた音だけを知りたいときに使う。Codex 以外のエージェントからも同じコマンドで実行できる。文字起こしは変更しない。
 
 ```sh
-python3 tools/spot_audio_review.py 録画の保存ディレクトリ 開始秒 終了秒
+python3 tools/partial_listen.py 録画の保存ディレクトリ 開始秒 終了秒
 ```
 
 録画から指定した区間だけを読み、GPT-6.3 Astra に音声として渡す。Drive の録画は必要な部分だけを取得し、区間のファイルは作らない。Astra は指示と道具を引き継がない使い捨てのスレッドで聞き、決まった形式で答える。「判別不明」などの答えは受け付けず、聞こえた音か「無音」を返させる。音が区間の端で切れている場合は、切れている側を1秒ずつ広げて聞き直す。広げても切れたままなら、指定した区間の返答を返す。
@@ -73,11 +73,11 @@ subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(start), "-
 反映は1行ずつ行う。
 
 ```sh
-python3 tools/spot_apply.py 録画の保存ディレクトリ 行番号 '[{"start":10.0,"end":11.2,"speaker":"甲","text":"はい。"},{"start":11.2,"end":12.0,"speaker":"","text":"そうです。"}]'
-python3 tools/spot_apply.py 録画の保存ディレクトリ 行番号 '[]'
+python3 tools/partial_listen_apply.py 録画の保存ディレクトリ 行番号 '[{"start":10.0,"end":11.2,"speaker":"甲","text":"はい。"},{"start":11.2,"end":12.0,"speaker":"","text":"そうです。"}]'
+python3 tools/partial_listen_apply.py 録画の保存ディレクトリ 行番号 '[]'
 ```
 
-`[]` は行を取り除く。行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。検査に通ると `SPOT_APPLY OK` が表示され、文字起こしが更新される。行の数が変わると後の行番号がずれるので、続けて反映するときは後ろの行から行う。
+`[]` は行を取り除く。行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。検査に通ると `PARTIAL_LISTEN_APPLY OK` が表示され、文字起こしが更新される。行の数が変わると後の行番号がずれるので、続けて反映するときは後ろの行から行う。
 
 聞き取りや反映のコマンドが失敗した場合は、エラーの内容を報告する。
 

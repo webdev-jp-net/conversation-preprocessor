@@ -132,7 +132,7 @@ class AppServer:
             self.process.wait()
 
 
-def review_spot(recording: Path, start: float, end: float) -> dict:
+def listen(recording: Path, start: float, end: float) -> dict:
     """Return Astra's independent hearing of the specified recording interval."""
     recording = Path(recording).resolve()
     metadata = json.loads((recording / 'output' / 'metadata.json').read_text())
@@ -146,7 +146,7 @@ def review_spot(recording: Path, start: float, end: float) -> dict:
     server = AppServer()
     try:
         server.call('initialize', {
-            'clientInfo': {'name': 'spot-audio', 'version': '1'},
+            'clientInfo': {'name': 'partial-listen', 'version': '1'},
             'capabilities': {'experimentalApi': True},
         })
         server.send({'method': 'initialized', 'params': {}})
@@ -190,7 +190,7 @@ def main() -> None:
     parser.add_argument('start', type=float)
     parser.add_argument('end', type=float)
     args = parser.parse_args()
-    print(json.dumps(review_spot(args.recording, args.start, args.end), ensure_ascii=False))
+    print(json.dumps(listen(args.recording, args.start, args.end), ensure_ascii=False))
 
 
 if __name__ == '__main__':

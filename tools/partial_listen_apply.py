@@ -1,4 +1,4 @@
-"""区間の原音確認で得た音を、指定した「［判別不明音］」の1行だけに反映する。"""
+"""部分聞き取りで得た音を、指定した「［判別不明音］」の1行だけに反映する。"""
 import argparse
 import json
 import shutil
@@ -57,7 +57,7 @@ def apply(recording, line, parts):
             if output_version(output) != version:
                 raise RuntimeError('実行中に成果物が別の処理で更新されました')
             install_release(stage, output)
-    print('SPOT_APPLY OK', output/'transcript.md', flush=True)
+    print('PARTIAL_LISTEN_APPLY OK', output/'transcript.md', flush=True)
     return 0
 
 

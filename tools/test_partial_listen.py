@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import spot_audio_review as spot
+import partial_listen
 
 
 class FakeServer:
@@ -29,13 +29,13 @@ class FakeServer:
 
     def complete_turn(self, thread, wav):
         self.calls.append(('turn', wav))
-        return spot.validate_result(self.answers.pop(0))
+        return partial_listen.validate_result(self.answers.pop(0))
 
     def close(self):
         pass
 
 
-class SpotAudioReviewTest(unittest.TestCase):
+class PartialListenTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -54,8 +54,8 @@ class SpotAudioReviewTest(unittest.TestCase):
             heard.append(intervals[0])
             return b'RIFF'
 
-        with patch.object(spot, 'AppServer', FakeServer), patch.object(spot, 'playback', playback):
-            return spot.review_spot(self.recording, start, end), heard
+        with patch.object(partial_listen, 'AppServer', FakeServer), patch.object(partial_listen, 'playback', playback):
+            return partial_listen.listen(self.recording, start, end), heard
 
     def test_returns_the_heard_sound_for_the_interval(self):
         result, heard = self.review([{'text': 'カタン', 'start_cut': False, 'end_cut': False}])
@@ -92,14 +92,14 @@ class SpotAudioReviewTest(unittest.TestCase):
     def test_rejects_an_evasive_answer(self):
         for text in ('判別不明', '聞き取れない。', '［不明］', ' '):
             with self.assertRaises(ValueError):
-                spot.validate_result({'text': text, 'start_cut': False, 'end_cut': False})
+                partial_listen.validate_result({'text': text, 'start_cut': False, 'end_cut': False})
 
     def test_rejects_an_interval_outside_the_recording(self):
         with self.assertRaises(ValueError):
             self.review([], start=59, end=61)
 
     def test_audio_is_sent_inline_without_a_file(self):
-        server = spot.AppServer.__new__(spot.AppServer)
+        server = partial_listen.AppServer.__new__(partial_listen.AppServer)
         server.pending = [
             {'method': 'item/agentMessage/delta', 'params': {'threadId': 't', 'delta': json.dumps(
                 {'text': 'コトン', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
@@ -110,14 +110,14 @@ class SpotAudioReviewTest(unittest.TestCase):
         self.assertEqual(server.complete_turn('t', b'RIFFdata')['text'], 'コトン')
         audio = sent['input'][1]
         self.assertEqual(audio, {'type': 'audio', 'url': 'data:audio/wav;base64,' + base64.b64encode(b'RIFFdata').decode()})
-        self.assertEqual(sent['outputSchema'], spot.OUTPUT_SCHEMA)
+        self.assertEqual(sent['outputSchema'], partial_listen.OUTPUT_SCHEMA)
 
     def test_finds_codex_outside_path(self):
-        with tempfile.NamedTemporaryFile() as app, patch.object(spot.shutil, 'which', return_value=None):
-            with patch.object(spot, 'CODEX_APP', app.name):
-                self.assertEqual(spot.codex_command(), app.name)
-            with patch.object(spot, 'CODEX_APP', app.name + '.missing'), self.assertRaises(RuntimeError):
-                spot.codex_command()
+        with tempfile.NamedTemporaryFile() as app, patch.object(partial_listen.shutil, 'which', return_value=None):
+            with patch.object(partial_listen, 'CODEX_APP', app.name):
+                self.assertEqual(partial_listen.codex_command(), app.name)
+            with patch.object(partial_listen, 'CODEX_APP', app.name + '.missing'), self.assertRaises(RuntimeError):
+                partial_listen.codex_command()
 
 
 if __name__ == '__main__':
