@@ -117,23 +117,44 @@ def checked(turn):
 SHARE_TEXT = {'start': '［画面共有開始］', 'end': '［画面共有終了］'}
 
 
+def previous_speech(turns, i):
+    """i 番目の行がつながる相手の位置。反応は発言の途中に入るため飛ばす。前に発言がなければ直前の行。"""
+    j = i-1
+    while j >= 0 and (turns[j].get('reaction') or turns[j]['text'].strip() in REACTIONS):
+        j -= 1
+    return j if j >= 0 else i-1
+
+
+def continues(left, right):
+    """right を left の続きとして1つの発言にまとめられるかどうか。"""
+    return (bool(left.get('speaker')) and left['speaker'] == right.get('speaker')
+            and left['end'] <= right['start']
+            and not any(t.get('overlap') or t.get('share') for t in (left, right)))
+
+
 def render(turns):
     paragraphs, cues = [], []
     groups: list[tuple[float,float,list[str]]] = []
     # Keep source boundaries for alignment, join confirmed continuations for readers.
     display: list[dict] = []
-    for t in turns:
-        if (t.get('join_previous') and display and t.get('speaker')
-                and not (t.get('share') or display[-1].get('share'))
-                and t['speaker']==display[-1]['speaker']
-                and not (t.get('overlap') or display[-1].get('overlap'))
-                and t['start']>=display[-1]['end']):
-            if t.get('screens'):
-                display[-1]['screens'] = display[-1].get('screens', []) + t['screens']
-            display[-1]['text']+=t['text']
-            display[-1]['end']=t['end']
+    shown: list[dict] = []  # 各行が入っている display の要素
+    for i,t in enumerate(turns):
+        left = previous_speech(turns, i)
+        if i and t.get('join_previous') and continues(turns[left], t):
+            # 間にある本人の反応は発言の中に入れ、別の人の反応は発言の後に残す。
+            block = shown[left]
+            at = next(n for n,d in enumerate(display) if d is block)+1
+            own = [d for d in display[at:] if d.get('speaker') == t['speaker']]
+            display[at:] = [d for d in display[at:] if d.get('speaker') != t['speaker']]
+            for part in (*own, t):
+                if part.get('screens'):
+                    block['screens'] = block.get('screens', []) + part['screens']
+                block['text'] += part['text']
+                block['end'] = max(block['end'], part['end'])
+            shown.append(block)
         else:
             display.append(t.copy())
+            shown.append(display[-1])
     for turn in display:
         start, end = stamp(turn['start']), stamp(turn['end'])
         speaker = turn.get('speaker') or '話者未特定'

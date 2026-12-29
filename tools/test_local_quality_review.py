@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from local_quality_review import before_report, collect, fill_candidates, decide_candidates, recording_lock, output_version
-from quality import rows, write_draft
+from local_review import update
+from quality import render, rows, write_draft
 
 
 class LocalQualityReviewTest(unittest.TestCase):
@@ -263,6 +264,28 @@ class LocalQualityReviewTest(unittest.TestCase):
         self.assertIn('QUALITY_SCAN 再送',output.getvalue())
         self.assertEqual([(item['category'],item['lines']) for item in findings],
                          [('話者',[1]),('本文・辞書',[2])])
+
+    def test_joins_follow_a_reaction_reassigned_to_someone_else(self):
+        def turn(start, text, **extra):
+            return dict(start=start, end=start+1, speaker='甲', text=text, **extra)
+        for extra in ({'reaction':True}, {}):  # 目印のない反応の行も同じ扱い
+            turns = [turn(0,'昨日は'), turn(.5,'（笑）',**extra), turn(1,'晴れ。',join_previous=True),
+                     turn(2,'ご認識です。')]
+            self.assertIn('昨日は（笑）晴れ。', render(turns)[0])
+            update(turns, {'corrections':{'4':'誤認識です。'}}, 4, 'LOCAL_TEXT')
+            self.assertTrue(turns[2].get('join_previous'))
+            if extra:
+                turns[1]['speaker'] = '乙'
+            else:
+                update(turns, {'corrections':{},'lines':{'2':'乙'}}, 4, 'LOCAL_TEXT')
+            md, srt = render(turns)
+            self.assertIn('甲**  \n昨日は晴れ。\n\n**00:00:00　乙**  \n（笑）', md)
+            self.assertIn('甲　昨日は晴れ。\n乙　（笑）', srt)
+            update(turns, {'join':[],'break':[3]}, 4, 'LOCAL_BOUNDARIES')
+            update(turns, {'join':[3],'break':[]}, 4, 'LOCAL_BOUNDARIES')
+            self.assertTrue(turns[2]['join_previous'])
+            update(turns, {'corrections':{},'lines':{'1':'丙'}}, 4, 'LOCAL_TEXT')
+            self.assertNotIn('join_previous', turns[2])
 
 
 if __name__=='__main__':

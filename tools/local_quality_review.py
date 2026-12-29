@@ -8,7 +8,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from local_review import show, update
-from quality import gate, install_release, review_notes, rows, validate_notes, write_draft
+from quality import gate, install_release, previous_speech, review_notes, rows, validate_notes, write_draft
 from review_pages import pages
 from series_dictionary import read_dictionary
 
@@ -57,10 +57,12 @@ def report_issues():
 
 
 def context(turns, item):
+    # 反応をまたぐ連結を判断できるよう、反応の前の発言から見せる。
+    first = previous_speech(turns, min(item['lines'])-1)+1
     return [dict(line=n, speaker=turns[n-1]['speaker'],
                  text=turns[n-1]['text'],
                  join_previous=bool(turns[n-1].get('join_previous')))
-            for n in range(max(1, min(item['lines'])-1),
+            for n in range(max(1, first),
                            min(len(turns), max(item['lines'])+1)+1)]
 
 

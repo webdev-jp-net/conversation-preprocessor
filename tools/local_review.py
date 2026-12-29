@@ -2,17 +2,14 @@
 import json
 from review_pages import pages
 
-from quality import UNKNOWN_SOUND, rows, write_draft, validate_summary, validate_notes
+from quality import UNKNOWN_SOUND, continues, previous_speech, rows, write_draft, validate_summary, validate_notes
 from transcribe import norm, spoken
 from supplement import compare
 import local_reader
 
 
 def can_join(left, right):
-    return (left.get('speaker') and left['speaker'] == right.get('speaker')
-            and left['end'] <= right['start']
-            and all(norm(t['text']) and not t.get('overlap') and spoken(t)
-                    for t in (left, right)))
+    return continues(left, right) and all(norm(t['text']) and spoken(t) for t in (left, right))
 
 
 def show(phase, items, start, end):
@@ -65,7 +62,8 @@ def update(turns, reply, end, phase):
             t.pop('notes', None)
 
     def eligible(i):
-        return can_join(proposed.get(i-1,turns[i-1]),proposed.get(i,turns[i]))
+        left = previous_speech(turns,i)
+        return can_join(proposed.get(left,turns[left]),proposed.get(i,turns[i]))
 
     join, split = reply.get('join',[]), reply.get('break',[])
     if (not all(isinstance(ids,list) and all(type(n) is int and 2 <= n <= end for n in ids)
@@ -174,7 +172,8 @@ def read_once(turns, folder, instruction, dictionary=None, summary=''):
 def blocks(turns):
     groups: list[list[int]] = []
     for n,t in enumerate(turns,1):
-        if not t.get('join_previous'):
+        # 反応をまたぐ連結は、反応の話者と混ざらないよう別の項目で見せる。
+        if not t.get('join_previous') or previous_speech(turns,n-1) != n-2:
             groups.append([])
         groups[-1].append(n)
     return groups
@@ -189,14 +188,16 @@ def review(draft, stage, supplement=None, *, check=None, dictionary=None, share=
         turns, needed = listen(turns)
         if check:
             check('文字にできなかった声の聞き取り', skipped=not needed)
-    for left,right in zip(turns,turns[1:]):
+    for i,right in enumerate(turns[1:],1):
         right.pop('join_previous', None)
-        if (can_join(left,right) and right['start'] - left['end'] <= 0.5
+        at = previous_speech(turns,i)
+        left = turns[at]
+        if (can_join(left,right) and right['start'] - max(t['end'] for t in turns[at:i]) <= 0.5
                 and not left['text'].rstrip().endswith(tuple('。！？!?…」』'))):
             right['join_previous'] = True
 
     def boundary(i,t):
-        eligible = i > 1 and can_join(turns[i-2],t)
+        eligible = i > 1 and can_join(turns[previous_speech(turns,i-1)],t)
         mark = '+' if t.get('join_previous') else '-' if eligible else ' '
         return f"{i}{mark} {t['speaker']} {json.dumps(t['text'], ensure_ascii=False)}"
 
