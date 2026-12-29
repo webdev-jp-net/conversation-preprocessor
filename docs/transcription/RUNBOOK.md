@@ -24,14 +24,14 @@ python3 tools/partial_listen_all.py 録画の保存ディレクトリ
 
 `PARTIAL_LISTEN_ALL` に行が並ぶ。`heard` は聞こえた言葉、`voices` は誰の声がいつ聞こえたかを声の識別から示したもの、`before` と `after` は前後の発言。[聞き取った音を反映する](#聞き取った音を反映する)の規則で決める。
 
-- 言葉: `heard` を前後の発言と照らして書く。物音と無音は空配列にして取り除く。
-- 話者: `voices` で決める。決まらなければ画面の表示名を見る。どちらでも決まらなければ空文字にする。
+- 言葉: `heard` を前後の発言と照らして書く。物音と無音はプログラムが取り除くので、示されない。言葉が聞こえた行は取り除けない。広げて聞いた範囲に、前後の行にある言葉しかなかったときだけ空配列にできる。
+- 話者: `voices` で決める。決まらなければ画面の表示名を見る。どちらでも決まらなければ空文字にし、4 で確かめる。
 
-表示された行番号のすべてに `{"lines":{"12":[{"start":60.0,"end":61.2,"speaker":"名前太郎","text":"はい。"}],"30":[]}}` のように一度に答える。最初の start と最後の end は、その行の時刻に合わせる。`heard` に `error` が出た行だけは `null` で残せる。全部に答えると検査し、文字起こしを更新して `PARTIAL_LISTEN_ALL OK` と残りの件数を表示する。
+表示された行番号のすべてに `{"lines":{"12":[{"start":60.0,"end":61.2,"speaker":"名前太郎","text":"はい。"}],"30":[]}}` のように一度に答える。最初の start と最後の end は、その行の時刻に合わせる。`heard` に `error` が出た行だけは `null` で残せる。全部に答えると検査し、文字起こしを更新して `PARTIAL_LISTEN_ALL OK` と残りの件数を表示する。聞けなかったものは、次の実行でまた示される。
 
 ### 2. 本文を通読する
 
-言葉が埋まった本文に[通読改善](LOCAL.md#通読改善)をかける。聞き違いと話者を文脈で直す。1 で置き換えた行がなければ省く。
+言葉が埋まった本文に[通読改善](LOCAL.md#通読改善)をかける。聞き違いと話者を文脈で直す。1 で言葉を入れると、これが済むまで 3 と 4 は始まらない。言葉を入れた行がなければ省く。
 
 ### 3. 言葉の疑いを確かめる
 
@@ -41,7 +41,7 @@ python3 tools/partial_listen_all.py 録画の保存ディレクトリ
 python3 tools/partial_listen_all.py 録画の保存ディレクトリ
 ```
 
-判別不明音がなくなると、同じコマンドがこの行を示す。`text` は今の本文、`notes` は疑いの内容。`heard` と比べて正しい言葉を書き、確かめ終えた申し送りを外す。
+判別不明音と文字のない時間がなくなると、同じコマンドがこの行を示す。`text` は今の本文、`notes` は疑いの内容。`heard` と比べて正しい言葉を書き、確かめ終えた申し送りを外す。
 
 ### 4. 話者と区切りの疑いを確かめる
 
@@ -63,7 +63,7 @@ python3 tools/partial_listen.py 録画の保存ディレクトリ 開始秒 終�
 
 録画から指定した区間だけを読み、GPT-6.3 Astra に音声として渡す。Drive の録画は必要な部分だけを取得し、区間のファイルは作らない。Astra は指示と道具を引き継がない使い捨てのスレッドで聞き、決まった形式で答える。「判別不明」などの答えは受け付けず、聞こえた音か「無音」を返させる。音が区間の端で切れている場合は、切れている側を1秒ずつ広げて聞き直す。広げても切れたままなら、指定した区間の返答を返す。
 
-結果は `{"text":"聞こえた音","start":10.0,"end":12.0}` の1行。start と end は実際に聞いた区間。聞き取りにくい音は実行のたびに表記が変わることがある。`codex` は PATH から探し、なければ ChatGPT アプリに同梱のものを使う。
+結果は `{"text":"聞こえた音","sound":"言葉","start":10.0,"end":12.0}` の1行。`sound` は言葉、反応、物音、無音のどれか。start と end は実際に聞いた区間。聞き取りにくい音は実行のたびに表記が変わることがある。`codex` は PATH から探し、なければ ChatGPT アプリに同梱のものを使う。
 
 ### 話者と区切りを確かめる
 
@@ -114,17 +114,7 @@ python3 tools/relisten.py recordings/example_meeting/2026-01-01_0900/work/local-
 映像付きの録画の画面は、区間の前後1秒を含めて次のコマンドで1枚の画像に並べる。左上から右へ0.5秒刻み。
 
 ```sh
-PYTHONPATH=tools python3 -c '
-import json, subprocess, sys
-from pathlib import Path
-from drive_media import media
-recording, start, end, image = Path(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
-base = recording / json.loads((recording / "output/metadata.json").read_text())["initial"]
-source = json.loads((base / "processing.json").read_text())["source"]
-rows = int((end - start) * 2 / 3) + 1
-subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(start), "-t", str(end - start), "-i", media(source),
-                "-vf", f"fps=2,scale=640:-2,tile=3x{rows}", "-frames:v", "1", image], check=True)
-' 録画の保存ディレクトリ 開始秒 終了秒 一時フォルダの画像.png
+python3 tools/partial_view.py 録画の保存ディレクトリ 開始秒 終了秒 一時フォルダの画像.png
 ```
 
 反映は1行ずつ行う。
@@ -134,7 +124,7 @@ python3 tools/partial_listen_apply.py 録画の保存ディレクトリ 行番�
 python3 tools/partial_listen_apply.py 録画の保存ディレクトリ 行番号 '[]'
 ```
 
-`[]` は「［判別不明音］」の行を取り除く。行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。検査に通ると `PARTIAL_LISTEN_APPLY OK` が表示され、文字起こしが更新される。行の数が変わると後の行番号がずれるので、続けて反映するときは後ろの行から行う。
+`[]` は「［判別不明音］」の行を取り除く。聞いたことと画面を見たことは、それぞれのコマンドが記録する。記録のない判断は、必要なコマンドを示して差し戻す。行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。検査に通ると `PARTIAL_LISTEN_APPLY OK` が表示され、文字起こしが更新される。行の数が変わると後の行番号がずれるので、続けて反映するときは後ろの行から行う。
 
 聞き取りや反映のコマンドが失敗した場合は、エラーの内容を報告する。
 

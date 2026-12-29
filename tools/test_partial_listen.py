@@ -58,30 +58,37 @@ class PartialListenTest(unittest.TestCase):
             return partial_listen.listen(self.recording, start, end), heard
 
     def test_returns_the_heard_sound_for_the_interval(self):
-        result, heard = self.review([{'text': 'カタン', 'start_cut': False, 'end_cut': False}])
-        self.assertEqual(result, {'text': 'カタン', 'start': 10.0, 'end': 12.0})
+        result, heard = self.review([{'text': 'カタン', 'sound': '言葉', 'start_cut': False, 'end_cut': False}])
+        self.assertEqual(result, {'text': 'カタン', 'sound': '言葉', 'start': 10.0, 'end': 12.0})
         self.assertEqual(heard, [(10.0, 12.0)])
+
+    def test_hearing_leaves_a_record_with_the_kind_of_sound(self):
+        self.review([{'text': 'カタン', 'sound': '物音', 'start_cut': False, 'end_cut': False}])
+        entry = json.loads((self.recording/'initial/checked.jsonl').read_text())
+        self.assertEqual(entry, dict(kind='heard', start=10.0, end=12.0, sound='物音'))
+        with self.assertRaises(ValueError):
+            partial_listen.validate_result({'text': 'はい', 'sound': '不明', 'start_cut': False, 'end_cut': False})
 
     def test_widens_only_the_cut_side(self):
         result, heard = self.review([
-            {'text': 'うん', 'start_cut': True, 'end_cut': False},
-            {'text': 'はい、どうぞ', 'start_cut': False, 'end_cut': False},
+            {'text': 'うん', 'sound': '言葉', 'start_cut': True, 'end_cut': False},
+            {'text': 'はい、どうぞ', 'sound': '言葉', 'start_cut': False, 'end_cut': False},
         ])
-        self.assertEqual(result, {'text': 'はい、どうぞ', 'start': 9.0, 'end': 12.0})
+        self.assertEqual(result, {'text': 'はい、どうぞ', 'sound': '言葉', 'start': 9.0, 'end': 12.0})
         self.assertEqual(heard, [(10.0, 12.0), (9.0, 12.0)])
 
     def test_continuous_speech_returns_the_requested_interval(self):
-        cut = [{'text': f'返答{n}', 'start_cut': True, 'end_cut': True} for n in range(4)]
+        cut = [{'text': f'返答{n}', 'sound': '言葉', 'start_cut': True, 'end_cut': True} for n in range(4)]
         result, heard = self.review(cut)
-        self.assertEqual(result, {'text': '返答0', 'start': 10.0, 'end': 12.0})
+        self.assertEqual(result, {'text': '返答0', 'sound': '言葉', 'start': 10.0, 'end': 12.0})
         self.assertEqual(len(heard), 4)
 
     def test_cut_at_the_edge_of_the_recording_is_returned(self):
-        result, _ = self.review([{'text': 'はい', 'start_cut': True, 'end_cut': False}], start=0, end=2)
-        self.assertEqual(result, {'text': 'はい', 'start': 0, 'end': 2})
+        result, _ = self.review([{'text': 'はい', 'sound': '言葉', 'start_cut': True, 'end_cut': False}], start=0, end=2)
+        self.assertEqual(result, {'text': 'はい', 'sound': '言葉', 'start': 0, 'end': 2})
 
     def test_thread_inherits_no_instructions_or_tools(self):
-        self.review([{'text': '無音', 'start_cut': False, 'end_cut': False}])
+        self.review([{'text': '無音', 'sound': '言葉', 'start_cut': False, 'end_cut': False}])
         params = dict(FakeServer.calls)['thread/start']
         self.assertEqual(params['model'], 'gpt-6.3-astra')
         self.assertTrue(params['ephemeral'] and params['isolatedDynamicTools'])
@@ -92,7 +99,7 @@ class PartialListenTest(unittest.TestCase):
     def test_rejects_an_evasive_answer(self):
         for text in ('判別不明', '聞き取れない。', '［不明］', ' '):
             with self.assertRaises(ValueError):
-                partial_listen.validate_result({'text': text, 'start_cut': False, 'end_cut': False})
+                partial_listen.validate_result({'text': text, 'sound': '言葉', 'start_cut': False, 'end_cut': False})
 
     def test_rejects_an_interval_outside_the_recording(self):
         with self.assertRaises(ValueError):
@@ -102,7 +109,7 @@ class PartialListenTest(unittest.TestCase):
         server = partial_listen.AppServer.__new__(partial_listen.AppServer)
         server.pending = [
             {'method': 'item/agentMessage/delta', 'params': {'threadId': 't', 'delta': json.dumps(
-                {'text': 'コトン', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
+                {'text': 'コトン', 'sound': '言葉', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
             {'method': 'turn/completed', 'params': {'threadId': 't', 'turn': {'status': 'completed'}}},
         ]
         sent = {}

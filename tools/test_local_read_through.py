@@ -27,7 +27,7 @@ class LocalReadThroughTest(unittest.TestCase):
         write_draft(self.output, [dict(start=0, end=1, speaker='甲', text='ご認識です。'),
                                   dict(start=1, end=2, speaker='乙', text='はい。')])
         (self.output/'speakers.json').write_text('{"甲":[0.5],"乙":[1.5]}')
-        (self.output/'metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial', audio_reviewed=False, reactions_reviewed=False)))
+        (self.output/'metadata.json').write_text(json.dumps(dict(read_through_pending=True, initial='work/local-only/initial', audio_reviewed=False, reactions_reviewed=False)))
         (self.output/'summary.txt').write_text('要約\n')
 
     def run_command(self, reader, code=0):
@@ -47,6 +47,7 @@ class LocalReadThroughTest(unittest.TestCase):
         self.assertIn('誤認識です。', (self.output/'transcript.md').read_text())
         self.assertEqual(json.loads((self.output/'speakers.json').read_text()), {'甲': [0.5]})
         self.assertEqual((self.output/'summary.txt').read_text(), '新しい要約\n')
+        self.assertNotIn('read_through_pending', json.loads((self.output/'metadata.json').read_text()))
 
     def test_the_edition_stays_when_reading_or_the_check_fails(self):
         def change(turns, stage, dictionary=None, supplement=None):

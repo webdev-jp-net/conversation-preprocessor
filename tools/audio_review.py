@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from local_quality_review import revise_output
-from quality import UNKNOWN_SOUND, needs_check, open_notes, rows
+from quality import PENDING_READ, UNKNOWN_SOUND, needs_check, open_notes, rows
 from speakers import recording_tracks, surroundings, voice_owners
 from transcribe import save
 
@@ -25,6 +25,8 @@ def review(recording):
     unknown = sum(turn['text'] == UNKNOWN_SOUND for turn in turns)
     if unknown:
         raise ValueError(f'{UNKNOWN_SOUND}が{unknown}件あります。音声判定の1から始めてください（tools/partial_listen_all.py）')
+    if json.loads((recording/'output/metadata.json').read_text()).get(PENDING_READ):
+        raise ValueError('言葉を入れた後の通読が済んでいません。先に通読改善を行ってください')
     waiting = remaining(base, turns)
     if waiting:
         for item in waiting:

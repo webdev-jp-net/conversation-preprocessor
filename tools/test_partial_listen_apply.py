@@ -85,8 +85,9 @@ class ApplyTest(unittest.TestCase):
                 write_draft(output, turns())
                 (output/'speakers.json').write_text('{"甲": [0.5], "丙": [3.0]}')
                 (output/'metadata.json').write_text(json.dumps({'initial': 'work/local-only/initial'}))
-                with patch('local_quality_review.gate', return_value=code):
+                with patch('local_quality_review.gate', return_value=code), patch('partial_listen_apply.check_parts') as proof:
                     self.assertEqual(apply(recording, 2, PARTS), code)
+                proof.assert_called_once()
                 self.assertEqual(len(rows(output/'transcript.jsonl')), 3 if code else 4)
                 self.assertEqual('うん。' in (output/'transcript.md').read_text(), not code)
                 self.assertEqual('うん。' in (output/'transcript.srt').read_text(), not code)

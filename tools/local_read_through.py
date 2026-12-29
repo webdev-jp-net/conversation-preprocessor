@@ -8,8 +8,9 @@ from pathlib import Path
 import local_reader
 from local_quality_review import output_version, recording_lock
 from local_review import read_through
-from quality import gate, install_release, rows, write_draft
+from quality import PENDING_READ, gate, install_release, rows, write_draft
 from supplement import read_text, supplied
+from transcribe import save
 
 
 def supplement_text(recording):
@@ -52,6 +53,9 @@ def main():
                                t.get('speaker_hint') and t['speaker'] == name for t in turns)}
                 (draft/'speakers.json').write_text(json.dumps(anchors, ensure_ascii=False)+'\n')
                 write_draft(draft, turns)
+                metadata = json.loads((draft/'metadata.json').read_text())
+                if metadata.pop(PENDING_READ, None):
+                    save(draft/'metadata.json', metadata)
                 if gate(base, draft, None, local_only=True):
                     raise RuntimeError('機械検査に合格しなかったため、既存の成果物を維持します')
                 if output_version(output) != version:

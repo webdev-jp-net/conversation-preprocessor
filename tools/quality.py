@@ -98,6 +98,7 @@ def screen_note(screen, turn):
 UNKNOWN_SOUND = '［判別不明音］'
 
 SPEAKER_PENDING = '話者照合待ち'
+PENDING_READ = 'read_through_pending'  # 言葉を入れた後の通読がまだの成果物の印
 
 
 def open_notes(turn):

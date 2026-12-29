@@ -122,6 +122,24 @@ class QualityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1件あります'):
             review(self.base.parent)
 
+    def test_added_words_block_the_next_steps_until_read_through(self):
+        from unittest.mock import patch
+        import partial_listen_all
+        from audio_review import review
+        output = self.base.parent/'output'
+        shutil.copytree(self.draft, output)
+        save(output/'metadata.json', dict(initial='initial'))
+        more = dict(self.turns[0], start=5.85, end=5.9, text='はい。')
+        with patch.object(partial_listen_all, 'fill', return_value=([*self.turns, more], [])), \
+                patch.object(partial_listen_all, 'mark_gaps', return_value=([], [1])):
+            partial_listen_all.edit(output, self.base, [])
+        self.assertTrue(json.loads((output/'metadata.json').read_text())['read_through_pending'])
+        with self.assertRaisesRegex(ValueError, '通読が済んでいません'):
+            review(self.base.parent)
+        with patch.object(partial_listen_all, 'mark_gaps', return_value=([], [])):
+            with self.assertRaisesRegex(ValueError, '通読が済んでいません'):
+                partial_listen_all.edit(output, self.base, [])
+
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
         from unittest.mock import patch
