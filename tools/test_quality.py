@@ -133,11 +133,11 @@ class QualityTest(unittest.TestCase):
         draft = self.draft.rename(work/'draft')
 
         def resume():
-            return improve(base, draft, draft, reuse=True, prepare_only=True)
+            improve(base, draft, draft, reuse=True)
 
         for _ in range(2):
             (draft/'transcript.md').write_text('更新前')
-            self.assertEqual(resume(), 0)
+            resume()
             self.assertEqual((draft/'transcript.md').read_text(), render(self.turns)[0])
             self.assertEqual(set(work.iterdir()), {base, draft})
         (draft/'transcript.md').write_text('保持')

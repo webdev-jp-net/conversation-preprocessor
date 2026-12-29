@@ -52,18 +52,6 @@ def audio_groups(intervals):
         yield group
 
 
-def enhance_groups(out, intervals, clip, ff):
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
-        source = Path(tmp)/'group.wav'
-        enhanced = Path(tmp)/'enhanced.wav'
-        for group in audio_groups(intervals):
-            start = group[0][0]
-            clip(source, start, max(b for _,b,_ in group))
-            run(SPEECH,'enhance','re-use','--device','cpu',source,'-o',enhanced)
-            for a,b,i in group:
-                ff('-ss',a-start,'-i',enhanced,'-t',b-a,out/'evidence'/f'{i:05}'/'clean.wav')
-            enhanced.unlink()
-
 
 def missing(spans, segments):
     gaps = list(spans)
@@ -153,13 +141,10 @@ def process(args,out,log):
             a+=20
         windows.append((a,b))
     log['windows']=windows
-    words=json.loads(args.words.read_text()) if args.words else {}
     source_stat=src.stat()
     log['source_stat']=[source_stat.st_size,source_stat.st_mtime_ns]
     run_key=hashlib.sha256(json.dumps([source_stat.st_size,source_stat.st_mtime_ns,track['index'],log['version'],
-             models,args.audit,words,windows],sort_keys=True).encode()).hexdigest()
-    if any(i<0 or i>=len(windows) for i in args.repair_segments):
-        raise ValueError('修正区間IDが範囲外です')
+             models,args.audit,{},windows],sort_keys=True).encode()).hexdigest()
     if resume and args.previous_key!=run_key:
         raise ValueError('抽出済み音声の条件が異なります')
     log['run_key']=run_key
@@ -212,7 +197,7 @@ def process(args,out,log):
                     timeline.append(dict(model=src_idx,segment=seg,overlap=peers))
         if timeline and 'disagreement' not in reasons and any(not t['overlap'] for t in timeline):
             reasons.append('alignment')
-        if args.audit or str(i) in words: reasons.append('review')
+        if args.audit: reasons.append('review')
         chosen=candidates[0]
         flags=[]
         if not norm(chosen['text']) or 'disagreement' in reasons or 'alignment' in reasons:
@@ -228,11 +213,9 @@ def process(args,out,log):
     log['pipeline']='two-pass'
     export_rows(out,rows,log,args)
     save(out/'processing.json',log)
-    if args.initial_only:
+    if args.initial_only or args.audit:
         log["phase"]="primary"
         return
-    if args.repair_segments:
-        repair(out,rows,log,args,words,offset,end,ff,clip,recognize)
     log['phase']='review'
     export_rows(out,rows,log,args)
 
@@ -252,44 +235,6 @@ def export_rows(out,rows,log,args):
         ref=args.reference.read_text()
         log['cer']={'primary':cer(ref,''.join(r['candidates'][0]['text'] for r in rows)),
                     'final':cer(ref,''.join(r['text'] for r in rows))}
-
-def repair(out,rows,log,args,words,offset,end,ff,clip,recognize):
-    windows=log['windows']
-    video = has_video(out)
-    pending=set(args.repair_segments)-set(log['reanalyzed'])
-    intervals=[(r['candidates'][0]['start'],r['candidates'][0]['end'],r['id'])
-               for r in rows if r['id'] in pending]
-    enhance_groups(out,intervals,clip,ff)
-    for row in rows:
-        i=row['id']
-        if i in pending:
-            a,b=windows[i]
-            folder=out/'evidence'/f'{i:05}'
-            raw=folder/'raw.wav'
-            candidates=row['candidates']
-            lo,hi=candidates[0]['start'],candidates[0]['end']
-            left=max(0,offset,(windows[i-1][1]+a)/2 if i else 0)
-            right=(b+windows[i+1][0])/2 if i+1<len(windows) else end
-            if video:
-                stream=media(log['source'])
-                mid=(a+b)/2
-                frame=folder/'frame.png'
-                if frame.exists(): frame.unlink()
-                ff('-ss',mid,'-i',stream,'-frames:v',1,frame)
-                if not frame.is_file(): raise ValueError('映像フレームなし')
-                row.update(frame=str(frame.relative_to(out)),frame_time=mid)
-            gain=folder/'gain.wav'
-            clip(gain,lo,hi,'dynaudnorm=f=150:g=5')
-            clean=folder/'clean.wav'
-            alt=folder/'shift.wav'
-            x,y=max(left,a-.12),min(right,b+.48)
-            clip(alt,x,y)
-            for f,label,u,v in [(gain,'gain',lo,hi),(clean,'clean',lo,hi),(alt,'shift',x,y)]:
-                candidates.extend(recognize(folder,f,label,u,v))
-            if video and words.get(str(i)):
-                candidates.extend(recognize(folder,raw,'screen',lo,hi,words[str(i)]))
-            save(folder/'review.json',row)
-
 
 def refresh_source(base, args):
     """Prepare the changed recording before retiring its previous processing data."""
@@ -324,70 +269,66 @@ def complete(base, draft, dest, work, args):
     supplement = supplied(args.video, args.supplement) if args.speaker_review else None
     if not has_video(base):
         print('AUDIO_ONLY', flush=True)
-    if args.local_only:
-        from quality import gate, publish
-        output = work.parent.parent/'output' if args.managed else base/'output'
-        checklist = None
-        shared = None
-        if args.speaker_review:
-            from local_checklist import Checklist
-            catalog = output.is_relative_to(ROOT/'recordings') and len(output.relative_to(ROOT/'recordings').parts) == 3
-            dictionary = dictionary_path(ROOT, output) if args.managed else None
-            checklist = Checklist(catalog=catalog, dictionary=dictionary is not None)
-            checklist.check('一次音声認識')
-            if dictionary is not None:
-                checklist.check('シリーズ辞書の全文参照', skipped=not read_dictionary(dictionary))
-        improve(base,draft,dest,args.reference,reuse=draft==dest,prepare_only=True,
-                speaker_review=args.speaker_review, local_only=True)
+    from quality import gate, publish
+    output = work.parent.parent/'output' if args.managed else base/'output'
+    checklist = None
+    shared = None
+    if args.speaker_review:
+        from local_checklist import Checklist
+        catalog = output.is_relative_to(ROOT/'recordings') and len(output.relative_to(ROOT/'recordings').parts) == 3
+        dictionary = dictionary_path(ROOT, output) if args.managed else None
+        checklist = Checklist(catalog=catalog, dictionary=dictionary is not None)
+        checklist.check('一次音声認識')
+        if dictionary is not None:
+            checklist.check('シリーズ辞書の全文参照', skipped=not read_dictionary(dictionary))
+    improve(base, draft, dest, reuse=draft==dest, speaker_review=args.speaker_review)
+    if checklist:
+        checklist.check('話者判定のための全文通読')
+        checklist.check('話者判定結果の反映')
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        checked, summary = dest, None
         if checklist:
-            checklist.check('話者判定のための全文通読')
-            checklist.check('話者判定結果の反映')
-        with tempfile.TemporaryDirectory(dir=work) as temp:
-            checked, summary = dest, None
-            if checklist:
-                from local_review import review
-                checked = Path(temp)
-                from screen_share import apply, judge
+            from local_review import review
+            checked = Path(temp)
+            from screen_share import apply, judge
 
-                def share(turns):
-                    nonlocal shared
-                    with tempfile.TemporaryDirectory(dir=work) as folder:
-                        shared, marks = judge(base, turns, Path(folder))
-                    return shared, apply(turns, marks)
-                summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary, share=share)
-                checklist.require('申し送りの消し忘れ確認')
+            def share(turns):
+                nonlocal shared
+                with tempfile.TemporaryDirectory(dir=work) as folder:
+                    shared, marks = judge(base, turns, Path(folder))
+                return shared, apply(turns, marks)
+            summary = review(dest, checked, supplement, check=checklist.check, dictionary=dictionary, share=share)
+            checklist.require('申し送りの消し忘れ確認')
+        if checklist:
+            from local_quality_review import before_report
+            code = before_report(base, checked, args.reference)
+        else:
+            code = gate(base, checked, args.reference, local_only=True)
+        if not code:
             if checklist:
-                from local_quality_review import before_report
-                code = before_report(base, checked, args.reference)
-            else:
-                code = gate(base, checked, args.reference, local_only=True)
-            if not code:
-                if checklist:
-                    checklist.check('申し送りの消し忘れ確認')
-                    checklist.check('成果物の機械検査')
-                    checklist.require('成果物の出力')
-                publish(base, checked, output, summary, screen_share=shared)
-                print(output)
-                if checklist:
-                    from local_quality_review import completed
-                    completed('成果物の更新')
-                    checklist.check('成果物の出力')
-                    if dictionary is not None:
-                        checklist.require('シリーズ辞書の追加・訂正の確認と反映')
-                        update_dictionary(dictionary)
-                        checklist.check('シリーズ辞書の追加・訂正の確認と反映')
-                    if catalog:
-                        import csv
-                        import sys
-                        listing = subprocess.check_output([sys.executable, ROOT/'catalog/list_recordings.py'], text=True)
-                        paths = {row['成果物'] for row in csv.DictReader(listing.splitlines(), delimiter='\t')}
-                        if output.relative_to(ROOT).as_posix() not in paths:
-                            raise RuntimeError('台帳から成果物を参照できません')
-                    (output/'transcript.md').read_text(encoding='utf-8')
-                    checklist.check(checklist.steps[-1])
-            return code
-    return improve(base, draft, dest, args.reference, device=args.device,
-                   reuse=args.output is None, audit=args.audit)
+                checklist.check('申し送りの消し忘れ確認')
+                checklist.check('成果物の機械検査')
+                checklist.require('成果物の出力')
+            publish(base, checked, output, summary, screen_share=shared)
+            print(output)
+            if checklist:
+                from local_quality_review import completed
+                completed('成果物の更新')
+                checklist.check('成果物の出力')
+                if dictionary is not None:
+                    checklist.require('シリーズ辞書の追加・訂正の確認と反映')
+                    update_dictionary(dictionary)
+                    checklist.check('シリーズ辞書の追加・訂正の確認と反映')
+                if catalog:
+                    import csv
+                    import sys
+                    listing = subprocess.check_output([sys.executable, ROOT/'catalog/list_recordings.py'], text=True)
+                    paths = {row['成果物'] for row in csv.DictReader(listing.splitlines(), delimiter='\t')}
+                    if output.relative_to(ROOT).as_posix() not in paths:
+                        raise RuntimeError('台帳から成果物を参照できません')
+                (output/'transcript.md').read_text(encoding='utf-8')
+                checklist.check(checklist.steps[-1])
+        return code
 
 
 if __name__=='__main__':
@@ -396,23 +337,18 @@ if __name__=='__main__':
     p.add_argument('video',type=Path)
     p.add_argument('output',type=Path,nargs='?')
     p.add_argument('--track',type=int,default=0)
-    p.add_argument('--words',type=Path)
     p.add_argument('--reference',type=Path,help='検証素材専用の正解文')
     p.add_argument('--supplement',type=Path,help='任意の補助書き起こし')
-    p.add_argument('--repair-segments', type=int, nargs='+', default=[], help='全文確認後に再認識する区間ID')
     p.add_argument('--resume-audio',action='store_true')
-    p.add_argument('--local-only',action='store_true',help='対話版で一次認識し、機械検査後に文字起こしを出力')
     p.add_argument('--speaker-review', action='store_true', help='エージェントと対話して話者名を判定')
-    p.add_argument('--audit',action='store_true')
+    p.add_argument('--audit',action='store_true',help='診断用。2つのモデルの初回認識を比較')
     p.add_argument('--initial-only',action='store_true',help='診断用。初回認識のみ実行')
-    p.add_argument('--device',default='cpu',help='追加の日本語認識モデル用デバイス')
     args=p.parse_args()
     if args.supplement and not args.speaker_review:
         p.error('--supplement は --speaker-review と併用してください')
-    if args.speaker_review and not args.local_only:
-        p.error('--speaker-review は --local-only と併用してください')
-    if args.local_only and (args.initial_only or args.repair_segments or args.audit):
-        p.error('--local-only は --initial-only、--repair-segments、--audit と併用できません')
+    diagnostic = args.initial_only or args.audit
+    if diagnostic and (args.output is None or args.speaker_review):
+        p.error('--initial-only と --audit は診断用です。出力先を指定し、--speaker-review は外してください')
     video=args.video.resolve(strict=True)
     if video.name == 'recording.drive.json' and not args.resume_audio:
         try:
@@ -423,9 +359,7 @@ if __name__=='__main__':
     args.managed = managed
     if managed:
         meeting = video.parent.parent if video.parent.name=='source' and (video.stem == 'recording' or video.name == 'recording.drive.json') else None
-        work = meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work'
-        if args.local_only:
-            work=work/'local-only'
+        work = (meeting/'work' if meeting else ROOT/'recordings'/video.stem/'work')/'local-only'
         base=work/'initial'
         prior=json.loads((base/'processing.json').read_text()) if (base/'processing.json').is_file() else {}
         if prior.get('source') and Path(prior['source']).resolve()!=video:
@@ -436,18 +370,13 @@ if __name__=='__main__':
             if args.resume_audio:
                 p.error('録画または認識条件が変更されているため以前の音声は再利用できません')
             refresh_source(base, args)
-            if args.initial_only:
-                from quality import gate
-                raise SystemExit(gate(base,base,args.reference))
             raise SystemExit(complete(base,base,work/'draft',work,args))
         draft=work/'draft'
         if prior.get('status')=='complete' and prior.get('pipeline')=='two-pass' and not draft.exists() and (
-                prior.get('phase')=='primary' or args.resume_audio or args.repair_segments):
+                prior.get('phase')=='primary' or args.resume_audio):
             args.resume_audio=True
         elif prior.get('status')=='complete':
-            if args.repair_segments:
-                p.error('既存の下書きは上書きできません')
-            if args.words or args.initial_only or args.track or args.audit:
+            if args.track:
                 p.error('条件を変更する場合は新しい出力先を指定してください')
             raise SystemExit(complete(base,draft if draft.exists() else base,draft,work,args))
         args.output=base
@@ -484,7 +413,7 @@ if __name__=='__main__':
     finally:
         save(out/'processing.json',log)
     # Recognition success alone must never authorize release.
-    from quality import gate
-    if args.initial_only:
+    if diagnostic:
+        from quality import gate
         raise SystemExit(gate(out,out,args.reference))
     raise SystemExit(complete(out,out,dest,out.parent,args))

@@ -520,16 +520,9 @@ def main():
                    metavar=('START', 'END'), help='原音で発言なしと確認した未収録区間を記録（秒）')
     p.add_argument('--check-deletions',action='store_true')
     p.add_argument('--render',action='store_true')
-    p.add_argument('--improve',type=Path,help='保留箇所を指定先で再認識し、訂正して再検査する')
-    p.add_argument('--device',default='cpu')
     args=p.parse_args()
     base=args.base.resolve()
     draft=args.draft.resolve() if args.draft else base
-    if args.improve:
-        if args.render:
-            p.error('改善と再描画は別々に指定してください')
-        from improve import improve
-        return improve(base,draft,args.improve,args.reference,device=args.device)
     if args.render:
         if draft==base:
             p.error('原データとは別の改訂先を指定してください')

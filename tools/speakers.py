@@ -269,33 +269,24 @@ def revise_speakers(base, turns, anchors, spans=None, names=None):
                 turn['flags'].append('話者照合待ち')
 
 
-def review_speakers(turns, anchors, folder, *, local_only):
+def review_speakers(turns, anchors):
     """Let the running agent revise names without editing text, timings or OCR evidence."""
     import sys
 
-    path = folder / 'speaker-turns.jsonl'
     voices = {t['voice'] for t in turns if t.get('voice')}
     hints = [t.get('speaker_hint', '') for t in turns]
     while True:
-        with path.open('w', encoding='utf-8') as stream:
-            for n, (turn, hint) in enumerate(zip(turns, hints), 1):
-                item = dict(line=n, voice=turn.get('voice', ''), speaker=turn.get('speaker', ''),
-                            candidate=hint, text=turn['text'])
-                print(json.dumps(item, ensure_ascii=False), file=stream)
         items = [json.dumps([i,t.get('voice',''),t.get('speaker',''),hint,t['text']],
                             ensure_ascii=False, separators=(',',':'))
                  for i,(t,hint) in enumerate(zip(turns,hints),1)]
-        chunks = list(pages(items)) if local_only else []
+        chunks = list(pages(items))
         mapping: dict[str,str] = {}
         overrides: dict[str,str] = {}
         for start,end in chunks or [(0,len(items))]:
             last = end == len(items)
-            if local_only:
-                print('SPEAKER_REVIEW', f'{start+1}-{end}/{len(items)}', 'line voice speaker candidate text')
-                print(*items[start:end],sep='\n')
-                print('最終ページ' if last else '次のページあり', flush=True)
-            else:
-                print('SPEAKER_REVIEW ' + str(path), flush=True)
+            print('SPEAKER_REVIEW', f'{start+1}-{end}/{len(items)}', 'line voice speaker candidate text')
+            print(*items[start:end],sep='\n')
+            print('最終ページ' if last else '次のページあり', flush=True)
             while True:
                 line = sys.stdin.readline()
                 if not line:
@@ -327,15 +318,14 @@ def review_speakers(turns, anchors, folder, *, local_only):
             turn['speaker_hint'] = hint
         else:
             turn.pop('speaker_hint', None)
-        if local_only and (hint or not turn.get('speaker')):
+        if hint or not turn.get('speaker'):
             turn['speaker'] = hint or turn.get('voice', '')
             if hint:
                 anchors.setdefault(hint, [])
-    if local_only:
-        # Preserve only real OCR observations still inside a turn of that speaker.
-        for name in list(anchors):
-            intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
-            if intervals:
-                anchors[name] = [at for at in anchors[name] if any(a <= at <= b for a, b in intervals)]
-            else:
-                del anchors[name]
+    # Preserve only real OCR observations still inside a turn of that speaker.
+    for name in list(anchors):
+        intervals = [(t['start'], t['end']) for t in turns if t['speaker'] == name]
+        if intervals:
+            anchors[name] = [at for at in anchors[name] if any(a <= at <= b for a, b in intervals)]
+        else:
+            del anchors[name]

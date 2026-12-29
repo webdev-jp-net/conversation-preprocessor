@@ -95,7 +95,7 @@ class TwoPassTest(unittest.TestCase):
             # Synthetic fixture replies exercise the protocol, not listening accuracy.
             answers = [dict(done=True), {'join': [], 'break': []}, {'corrections': {}}, {'issues': []}]
             data = ''.join(json.dumps(answer)+'\n' for answer in answers)
-            result = subprocess.run(command+['--local-only'], input=data, capture_output=True,
+            result = subprocess.run(command, input=data, capture_output=True,
                                     text=True, timeout=60, env=reader_double.environment(td))
             self.assertEqual(result.returncode, 0, result.stderr+result.stdout[-500:])
             self.assertIn('AUDIO_ONLY', result.stdout)
@@ -109,13 +109,13 @@ class TwoPassTest(unittest.TestCase):
             self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
             self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
 
-    def test_local_only(self):
+    def test_transcribe_without_dialogue(self):
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)/'work'
             video = Path(td)/'source/recording.mp4'
             video.parent.mkdir()
             video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
-            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video), '--local-only']
+            command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video)]
             for _ in range(2):
                 result = subprocess.run(command, check=True, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, text=True)
@@ -145,7 +145,7 @@ class TwoPassTest(unittest.TestCase):
             video.parent.mkdir()
             video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
             command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video),
-                       '--local-only', '--speaker-review']
+                       '--speaker-review']
             output = root/'output'
             def run_review(*answers):
                 data = ''.join(json.dumps(answer)+'\n' for answer in answers)
@@ -178,7 +178,7 @@ class TwoPassTest(unittest.TestCase):
             video.parent.mkdir()
             video.write_bytes((transcribe.ROOT/'tests/fixtures/sample.mp4').read_bytes())
             command = [sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(video)]
-            subprocess.run(command + ['--local-only'], check=True)
+            subprocess.run(command, check=True)
             output = meeting/'output'
             def snapshot():
                 return {p.name: p.read_bytes() for p in output.iterdir()}
@@ -189,31 +189,13 @@ class TwoPassTest(unittest.TestCase):
             self.assertIn('CODEX_MEDIA', result.stdout)
             self.assertEqual(snapshot(), before)
 
-    def test_default_skips_enhancement(self):
-        with tempfile.TemporaryDirectory() as td:
-            args = Namespace(video=transcribe.ROOT/'tests/fixtures/sample.mp4', audit=False,
-                             words=None, track=0, initial_only=False, reference=None,
-                             repair_segments=[])
-            with patch.object(transcribe,'repair') as repair:
-                transcribe.process(args,Path(td),{})
-                repair.assert_not_called()
-
-    def test_primary_saved_before_repair(self):
-        with tempfile.TemporaryDirectory() as td:
-            out = Path(td)
-            args = Namespace(video=transcribe.ROOT/'tests/fixtures/sample.mp4', audit=False,
-                             words=None, track=0, initial_only=False, reference=None,
-                             repair_segments=[0])
-            captured = []
-            def observe(folder, rows, *rest):
-                saved = [json.loads(line) for line in (folder/'transcript.jsonl').read_text().splitlines()]
-                self.assertTrue(saved)
-                self.assertEqual(saved,json.loads(json.dumps(rows)))
-                self.assertTrue(all([c['condition'] for c in row['candidates']]==['raw'] for row in rows))
-                captured.append(len(saved))
-            with patch.object(transcribe,'repair',side_effect=observe):
-                transcribe.process(args,out,{})
-            self.assertEqual(len(captured),1)
+    def test_diagnosis_never_touches_a_recording(self):
+        sample = transcribe.ROOT/'tests/fixtures/sample.mp4'
+        for option in ('--audit', '--initial-only'):
+            result = subprocess.run([sys.executable, str(transcribe.ROOT/'tools/transcribe.py'), str(sample), option],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('診断用', result.stderr)
 
 
 if __name__=='__main__':

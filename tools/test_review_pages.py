@@ -28,7 +28,7 @@ class ReviewPagesTest(unittest.TestCase):
         with patch('speakers.pages',lambda items: pages(items,1)), \
                 patch('sys.stdin',io.StringIO(''.join(json.dumps(r)+'\n' for r in responses))), \
                 patch('sys.stdout',io.StringIO()) as output:
-            review_speakers(self.turns,{},self.root,local_only=True)
+            review_speakers(self.turns,{})
         self.assertEqual(self.turns[0]['speaker'],'乙')
         self.assertEqual(output.getvalue().count('最後です。'),2)
         self.assertEqual(output.getvalue().count('聞いてる。'),2)

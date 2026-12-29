@@ -8,7 +8,7 @@ Drive の録画は、所在の確認を始める前に必ず [プロジェクト
 
 ```sh
 meeting="recordings/シリーズID/YYYY-MM-DD_HHMM"
-python3 tools/transcribe.py "$meeting/source/recording.mp4" --local-only --speaker-review
+python3 tools/transcribe.py "$meeting/source/recording.mp4" --speaker-review
 ```
 
 Haas の対話モデルで各区間を1回認識し、話者判定、以下の通読と編集、機械検査を経て `output/` に出力する。正常終了後に台帳から本文を開けることを確認し、[成果報告](#成果報告)を行う。

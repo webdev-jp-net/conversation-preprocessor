@@ -1,12 +1,10 @@
 """Prepare or replace the working draft."""
-import argparse
 import json
 import tempfile
 from pathlib import Path
-from quality import install_tree, check, gate, write_draft, rows
-from relisten import recognize
+from quality import install_tree, write_draft, rows
 from speakers import recording_tracks, review_speakers, revise_speakers, speaker_draft
-from transcribe import MODELS, save, spoken, union
+from transcribe import save, spoken, union
 
 PENDING = '原音照合待ち'
 PER_TURN = ('聞き直し','話者未確認','重複候補')
@@ -58,7 +56,7 @@ def restore_gaps(base, original, turns):
     turns.sort(key=lambda t:t['start'])
 
 
-def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', reuse=False,audit=False,prepare_only=False, speaker_review=False, local_only=False):
+def improve(base, draft, dest, *, reuse=False, speaker_review=False):
     replace = reuse and dest == draft == base.parent/'draft' and base.name == 'initial'
     if dest.exists() and not replace:
         raise FileExistsError(dest)
@@ -71,7 +69,7 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
         anchors=json.loads(speakers.read_text()) if speakers.exists() else {}
     restore_missing(original,turns)
     if draft!=base:
-        if speaker_review and local_only:
+        if speaker_review:
             for turn in turns:
                 if turn.get('speaker_hint') or turn.get('speaker') == turn.get('voice'):
                     turn['speaker'] = ''
@@ -89,54 +87,14 @@ def improve(base, draft, dest, reference=None, infer=recognize, device='cpu', re
                 for turn in missing:
                     voices = {v for a, b, v in spans if a < turn['end'] and turn['start'] < b}
                     turn['voice'] = next(iter(voices)) if len(voices) == 1 else ''
-            review_speakers(turns, anchors, Path(td), local_only=local_only)
+            review_speakers(turns, anchors)
         save(stage/'speakers.json',anchors)
         write_draft(stage,turns)
-        ids=[] if prepare_only else targets(check(base,stage,reference),turns)
-        # Keep the original reading until Codex compares the alternatives with the recording.
-        by_id={row['id']:row for row in original}
-        for n in ids:
-            t=turns[n-1]
-            interval=[t['start'],t['end']]
-            if t.get('recognized_interval',interval)!=interval:
-                t.pop('alternatives',None)
-            if t.get('alternatives'):
-                continue
-            row=by_id.get(t.get('segment'))
-            if row and interval==[row['start'],row['end']]:
-                t['alternatives']=[{k:c[k] for k in ('model','condition','text')}
-                                   for c in row.get('candidates',[])
-                                   if all(k in c for k in ('model','condition','text'))]
-                t['recognized_interval']=interval
-        pending=[n for n in ids if not turns[n-1].get('alternatives') and spoken(turns[n-1])]
-        if pending:
-            for n,model,kind,text in infer(base,turns,pending,'close',MODELS if audit else MODELS[:1],device):
-                t=turns[n-1]
-                t['recognized_interval']=[t['start'],t['end']]
-                t.setdefault('alternatives',[]).append(dict(model=model,condition=kind,text=text))
-        if ids:
-            write_draft(stage,turns)
         if reuse and draft!=base and turns==rows(draft/'transcript.jsonl') and speakers.exists() and anchors==json.loads(speakers.read_text()) and all(
                 (draft/name).exists() and (draft/name).read_bytes()==(stage/name).read_bytes()
                 for name in ['transcript.md','transcript.srt']):
-            if not prepare_only:
-                print(draft)
-            return 0 if prepare_only else gate(base,draft,reference)
+            return
         if replace:
             install_tree(stage, dest, 'draft')
         else:
             stage.rename(dest)
-        if not prepare_only:
-            print(dest)
-    return 0 if prepare_only else gate(base,dest,reference)
-
-
-if __name__=='__main__':
-    parser=argparse.ArgumentParser()
-    parser.add_argument('base',type=Path)
-    parser.add_argument('dest',type=Path)
-    parser.add_argument('--draft',type=Path)
-    parser.add_argument('--reference',type=Path)
-    parser.add_argument('--device',default='cpu')
-    args=parser.parse_args()
-    raise SystemExit(improve(args.base,args.draft or args.base,args.dest,args.reference,device=args.device))

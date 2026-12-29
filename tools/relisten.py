@@ -1,4 +1,4 @@
-"""Local, per-turn recognition under independent acoustic conditions."""
+"""Play back and enhance original audio for review."""
 import hashlib
 import json
 import tempfile
@@ -6,51 +6,6 @@ from pathlib import Path
 from drive_media import media
 
 from transcribe import AUDIO_JOIN, DIALOGUE, union, SPEECH, run, audio_groups
-
-SECONDARY = 'qwen3-asr-1.7b'
-CONDITIONS = {
-    'close': (.06, 'anull'),
-    'slow': (.35, 'highpass=f=100,acompressor=threshold=0.015:ratio=4:attack=3:release=100:makeup=10,alimiter=limit=0.95'),
-    'context': (.8, 'highpass=f=80,lowpass=f=7600,dynaudnorm=f=100:g=3'),
-}
-
-
-def recognize(base: Path, turns, ids, condition, models, device='cpu'):
-    pad, filters = CONDITIONS[condition]
-    offset = json.loads((base/'processing.json').read_text())['offset']
-    wav = base/'evidence/mono.wav'
-    with tempfile.TemporaryDirectory() as tmp:
-        clips = []
-        intervals = [(turns[n-1]['start']-offset,turns[n-1]['end']-offset,n)
-                     for n in dict.fromkeys(ids)]
-        groups = audio_groups(intervals) if filters != 'anull' else ([i] for i in intervals)
-        for group in groups:
-            origin = max(0,group[0][0]-pad)
-            source = wav
-            if len(group)>1:
-                source = Path(tmp)/'filtered.wav'
-                run('ffmpeg','-y','-v','error','-ss',origin,'-i',wav,
-                    '-t',max(b for _,b,_ in group)+pad-origin,'-af',filters,source)
-            for a,b,n in group:
-                start=max(0,a-pad)
-                path=Path(tmp)/f'{n}.wav'
-                effects=filters if source==wav else 'anull'
-                if condition=='slow':
-                    effects+=',atempo=0.88'
-                run('ffmpeg','-v','error','-ss',start if source==wav else start-origin,
-                    '-t',b+pad-start,'-i',source,'-af',effects,path)
-                clips.append(path)
-        for model in models:
-            flags = ['--language','ja'] if model == SECONDARY else []
-            for j in range(0,len(clips),20):
-                batch = clips[j:j+20]
-                lines = run(SPEECH,'asr',model,'--device',device if model==SECONDARY else 'cpu','--format','json',*flags,*batch)
-                for path,line in zip(batch,lines.splitlines(),strict=True):
-                    result = json.loads(line)
-                    if result['file']!=str(path) or result['stop']!='complete':
-                        raise RuntimeError(f'{model} {path.stem}')
-                    yield int(path.stem), model, condition, result['text']
-
 
 def unresolved_plan(turns, issues, duration):
     """Plan once across both reasons and preserve the source turn numbers."""

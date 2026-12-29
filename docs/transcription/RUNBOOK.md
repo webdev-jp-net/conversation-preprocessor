@@ -100,7 +100,6 @@ Python 3.14、FFmpeg、FFprobe、runtime/.local/bin/speech 0.18.1。モデルは
 
 ```sh
 python3 tools/transcribe.py tests/fixtures/sample.mp4 tests/results/baseline --audit --reference tests/fixtures/ref.txt
-python3 tools/transcribe.py tests/fixtures/sample.mp4 tests/results/with-keywords --words tests/fixtures/words.json --audit --reference tests/fixtures/ref.txt
 python3 tools/verify.py
 python3 tools/test_quality.py
 python3 tools/test_improve.py
