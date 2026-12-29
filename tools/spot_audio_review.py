@@ -159,6 +159,7 @@ def review_spot(recording: Path, start: float, end: float) -> dict:
             'baseInstructions': BASE_INSTRUCTIONS,
             'developerInstructions': DEVELOPER_INSTRUCTIONS,
         })['thread']['id']
+        first = None
         for _ in range(4):
             wav = playback(base, [(start, end)])
             for attempt in range(3):
@@ -168,14 +169,17 @@ def review_spot(recording: Path, start: float, end: float) -> dict:
                 except ValueError:
                     if attempt == 2:
                         raise
+            answer = {'text': result['text'], 'start': start, 'end': end}
+            first = first or answer
             if not result['start_cut'] and not result['end_cut']:
-                return {'text': result['text'], 'start': start, 'end': end}
+                return answer
             new_start = max(0, start - 1) if result['start_cut'] else start
             new_end = min(info['duration'], end + 1) if result['end_cut'] else end
             if (new_start, new_end) == (start, end):
-                raise RuntimeError('録画の端で音が切れているため範囲を広げられません')
+                return answer
             start, end = new_start, new_end
-        raise RuntimeError('音声区間の端の確認が完了しませんでした')
+        # 会話が続く場所では広げても端が切れる。隣の発言が最も少ない、指定どおりの区間の返答を使う。
+        return first
     finally:
         server.close()
 

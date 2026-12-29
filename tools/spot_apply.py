@@ -6,9 +6,13 @@ import tempfile
 from pathlib import Path
 
 from local_quality_review import output_version, recording_lock
-from quality import UNKNOWN_SOUND, gate, install_release, rows, validate_notes, write_draft
+from quality import UNKNOWN_SOUND, gate, install_release, rows, write_draft
 from review import regroup
 from transcribe import exit_on_signal, norm, save
+
+
+# 音の確認が終わったことを示す印。文面を呼び出し側に書かせず、意味が変わるのを防ぐ。
+HEARD_NOTE = '原音確認済み。Astra の返答「{}」のまま記載。以後は文脈で判断する'
 
 
 def replace(turns, line, parts):
@@ -19,19 +23,21 @@ def replace(turns, line, parts):
         raise ValueError(f'{line}行目は{UNKNOWN_SOUND}ではありません')
     if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
         raise ValueError('置き換える発言を配列で指定してください')
+    if any('notes' in p for p in parts):
+        raise ValueError('notes は指定できません。言葉が決まらない発言には "unsure":true を付けてください')
+    if any(type(p.get('unsure', False)) is not bool for p in parts):
+        raise ValueError('unsure は真偽値で指定してください')
     if not parts:
         return turns[:line-1] + turns[line:]
     old = turns[line-1]
-    bare = [{k: v for k, v in p.items() if k != 'notes'} for p in parts]
+    bare = [{k: v for k, v in p.items() if k != 'unsure'} for p in parts]
     if any(not norm(str(p.get('text', ''))) or UNKNOWN_SOUND in str(p.get('text', ''))
            or len(str(p['text']).splitlines()) != 1 for p in bare):
         raise ValueError('聞き取った文字を1行で指定してください')
     changed = regroup(turns, {line: old}, [{'lines': [line], 'parts': bare}], old['start'], old['end'])
     for turn, part in zip(changed[line-1:], parts):
-        notes = part.get('notes', old.get('notes', []))
-        validate_notes(notes)
-        if notes:
-            turn['notes'] = notes
+        if part.get('unsure'):
+            turn['notes'] = [{'category': '本文・辞書', 'detail': HEARD_NOTE.format(part['text'])}]
     return changed
 
 
@@ -65,7 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     parser.add_argument('line', type=int, help='transcript.jsonl の1始まりの行番号')
-    parser.add_argument('parts', help='置き換える発言の JSON 配列。start、end、speaker、text、任意で overlap、notes。物音と無音は [] で行を取り除く')
+    parser.add_argument('parts', help='置き換える発言の JSON 配列。start、end、speaker、text、任意で overlap、unsure（言葉が決まらない）。物音と無音は [] で行を取り除く')
     args = parser.parse_args()
     exit_on_signal()
     try:

@@ -70,6 +70,16 @@ class SpotAudioReviewTest(unittest.TestCase):
         self.assertEqual(result, {'text': 'はい、どうぞ', 'start': 9.0, 'end': 12.0})
         self.assertEqual(heard, [(10.0, 12.0), (9.0, 12.0)])
 
+    def test_continuous_speech_returns_the_requested_interval(self):
+        cut = [{'text': f'返答{n}', 'start_cut': True, 'end_cut': True} for n in range(4)]
+        result, heard = self.review(cut)
+        self.assertEqual(result, {'text': '返答0', 'start': 10.0, 'end': 12.0})
+        self.assertEqual(len(heard), 4)
+
+    def test_cut_at_the_edge_of_the_recording_is_returned(self):
+        result, _ = self.review([{'text': 'はい', 'start_cut': True, 'end_cut': False}], start=0, end=2)
+        self.assertEqual(result, {'text': 'はい', 'start': 0, 'end': 2})
+
     def test_thread_inherits_no_instructions_or_tools(self):
         self.review([{'text': '無音', 'start_cut': False, 'end_cut': False}])
         params = dict(FakeServer.calls)['thread/start']
