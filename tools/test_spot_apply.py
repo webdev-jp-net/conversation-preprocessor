@@ -31,9 +31,17 @@ class ReplaceTest(unittest.TestCase):
         self.assertEqual(new[1]['notes'], NOTE)
         self.assertNotIn('notes', new[2])
 
+    def test_empty_parts_remove_only_the_line(self):
+        old = turns()
+        self.assertEqual(replace(old, 2, []), [old[0], old[2]])
+
+    def test_unknown_speaker_is_accepted(self):
+        new = replace(turns(), 2, [dict(start=2., end=4., speaker='', text='うん。')])
+        self.assertEqual((new[1]['speaker'], new[1]['text']), ('', 'うん。'))
+
     def test_rejected(self):
         good = dict(start=2., end=4., speaker='', text='うん。')
-        for line, parts in ((1, [dict(good, start=0., end=1.)]), (0, [good]), (4, [good]), (2, []),
+        for line, parts in ((1, [dict(good, start=0., end=1.)]), (0, [good]), (4, [good]), (1, []),
                             (2, [dict(good, end=3.)]), (2, [dict(good, text='')]),
                             (2, [dict(good, text=UNKNOWN_SOUND)]), (2, [dict(good, text='あ\nい')]),
                             (2, [dict(good, notes=[{'category': '別'}])])):

@@ -12,13 +12,15 @@ from transcribe import exit_on_signal, norm, save
 
 
 def replace(turns, line, parts):
-    """指定行を parts に置き換えた発言一覧を返す。parts の外端は元の行の時刻と一致させる。"""
+    """指定行を parts に置き換えた発言一覧を返す。parts の外端は元の行の時刻と一致させる。空なら行を取り除く。"""
     if not 1 <= line <= len(turns):
         raise ValueError('発言番号が文字起こしの範囲外です')
     if turns[line-1]['text'] != UNKNOWN_SOUND:
         raise ValueError(f'{line}行目は{UNKNOWN_SOUND}ではありません')
-    if not isinstance(parts, list) or not parts or not all(isinstance(p, dict) for p in parts):
+    if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
         raise ValueError('置き換える発言を配列で指定してください')
+    if not parts:
+        return turns[:line-1] + turns[line:]
     old = turns[line-1]
     bare = [{k: v for k, v in p.items() if k != 'notes'} for p in parts]
     if any(not norm(str(p.get('text', ''))) or UNKNOWN_SOUND in str(p.get('text', ''))
@@ -63,7 +65,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     parser.add_argument('line', type=int, help='transcript.jsonl の1始まりの行番号')
-    parser.add_argument('parts', help='置き換える発言の JSON 配列。start、end、speaker、text、任意で overlap、notes')
+    parser.add_argument('parts', help='置き換える発言の JSON 配列。start、end、speaker、text、任意で overlap、notes。物音と無音は [] で行を取り除く')
     args = parser.parse_args()
     exit_on_signal()
     try:

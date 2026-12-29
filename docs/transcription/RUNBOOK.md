@@ -40,13 +40,46 @@ python3 tools/spot_audio_review.py 録画の保存ディレクトリ 開始秒 �
 
 ### 聞き取った音を反映する
 
-「［判別不明音］」の行を、聞き取った発言に置き換えるときに使う。返答には聞き違いが含まれ、話者も含まれない。前後の発言と画面で言葉と話者を確かめてから反映する。決まらない場合は「［判別不明音］」のまま残す。
+「［判別不明音］」は未処理の印で、聞き取りの結論ではない。原音を聞いた行は、発言に置き換えるか取り除くかのどちらかにし、印のまま残さない。
+
+| Astra の返答 | 反映 |
+| --- | --- |
+| 言葉、相槌、言いかけ（「はい」「ええと」など） | 発言として書く |
+| 笑い声などの反応 | （笑）（爆笑）（驚き）（難色）で書く |
+| 物音（「カタン」など）、無音 | 行を取り除く |
+
+書く前に次の3点を直す。どれも置き換えをやめる理由にはならない。
+
+- **隣の発言を除く**: 返答の start と end が元の行より広い場合は、前後の行に既にある言葉が混ざる。元の行にあたる部分だけを書く。
+- **聞き違いを直す**: 前後の発言から言葉が決まるものは直す。前後と噛み合わず、正しい言葉も決まらない場合は、返答のまま書き、その発言に `"notes":[{"category":"本文・辞書","detail":"原音確認済み。Astra の返答「みずいろ、とけ」のまま記載。以後は文脈で判断する"}]` のように残す。音で確かめる手は尽くしたという印で、通読や品質改善で文脈から直す。
+- **話者を付ける**: 下のコマンドで元の録画の画面を見て、表示名から決める。複数の文があり、表示名も替わっている場合は、替わり目で区間を分けて聞き直し、文と話者を対応させる。画面を見ても決まらなければ speaker を空文字にする。本文では「話者未特定」と表示される。
+
+映像付きの録画の画面は、区間の前後1秒を含めて次のコマンドで1枚の画像に並べる。左上から右へ0.5秒刻み。
 
 ```sh
-python3 tools/spot_apply.py 録画の保存ディレクトリ 行番号 '[{"start":10.0,"end":11.2,"speaker":"甲","text":"はい。"},{"start":11.2,"end":12.0,"speaker":"乙","text":"そうです。"}]'
+PYTHONPATH=tools python3 -c '
+import json, subprocess, sys
+from pathlib import Path
+from drive_media import media
+recording, start, end, image = Path(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+base = recording / json.loads((recording / "output/metadata.json").read_text())["initial"]
+source = json.loads((base / "processing.json").read_text())["source"]
+rows = int((end - start) * 2 / 3) + 1
+subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(start), "-t", str(end - start), "-i", media(source),
+                "-vf", f"fps=2,scale=640:-2,tile=3x{rows}", "-frames:v", "1", image], check=True)
+' 録画の保存ディレクトリ 開始秒 終了秒 一時フォルダの画像.png
 ```
 
-行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。1人の発言なら要素を1つにする。推定が残る場合は `notes` に申し送りを付ける。検査に通ると `SPOT_APPLY OK` が表示され、文字起こしが更新される。通らなければ元のまま残る。複数の発言に分けると後の行番号がずれるので、続けて反映するときは行番号を確認し直す。
+反映は1行ずつ行う。
+
+```sh
+python3 tools/spot_apply.py 録画の保存ディレクトリ 行番号 '[{"start":10.0,"end":11.2,"speaker":"甲","text":"はい。"},{"start":11.2,"end":12.0,"speaker":"","text":"そうです。"}]'
+python3 tools/spot_apply.py 録画の保存ディレクトリ 行番号 '[]'
+```
+
+`[]` は行を取り除く。行番号は `output/transcript.jsonl` の1始まり。最初の start と最後の end は元の行の時刻に合わせる。検査に通ると `SPOT_APPLY OK` が表示され、文字起こしが更新される。行の数が変わると後の行番号がずれるので、続けて反映するときは後ろの行から行う。
+
+聞き取りや反映のコマンドが失敗した場合は、エラーの内容を報告する。
 
 ## 原音で発言の区切りと話者を直す
 

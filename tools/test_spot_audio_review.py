@@ -58,16 +58,16 @@ class SpotAudioReviewTest(unittest.TestCase):
             return spot.review_spot(self.recording, start, end), heard
 
     def test_returns_the_heard_sound_for_the_interval(self):
-        result, heard = self.review([{'text': 'ガッ', 'start_cut': False, 'end_cut': False}])
-        self.assertEqual(result, {'text': 'ガッ', 'start': 10.0, 'end': 12.0})
+        result, heard = self.review([{'text': 'カタン', 'start_cut': False, 'end_cut': False}])
+        self.assertEqual(result, {'text': 'カタン', 'start': 10.0, 'end': 12.0})
         self.assertEqual(heard, [(10.0, 12.0)])
 
     def test_widens_only_the_cut_side(self):
         result, heard = self.review([
             {'text': 'うん', 'start_cut': True, 'end_cut': False},
-            {'text': 'うーん、うん', 'start_cut': False, 'end_cut': False},
+            {'text': 'はい、どうぞ', 'start_cut': False, 'end_cut': False},
         ])
-        self.assertEqual(result, {'text': 'うーん、うん', 'start': 9.0, 'end': 12.0})
+        self.assertEqual(result, {'text': 'はい、どうぞ', 'start': 9.0, 'end': 12.0})
         self.assertEqual(heard, [(10.0, 12.0), (9.0, 12.0)])
 
     def test_thread_inherits_no_instructions_or_tools(self):
@@ -92,12 +92,12 @@ class SpotAudioReviewTest(unittest.TestCase):
         server = spot.AppServer.__new__(spot.AppServer)
         server.pending = [
             {'method': 'item/agentMessage/delta', 'params': {'threadId': 't', 'delta': json.dumps(
-                {'text': 'ボコっ', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
+                {'text': 'コトン', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
             {'method': 'turn/completed', 'params': {'threadId': 't', 'turn': {'status': 'completed'}}},
         ]
         sent = {}
         server.call = lambda method, params: sent.update(params)
-        self.assertEqual(server.complete_turn('t', b'RIFFdata')['text'], 'ボコっ')
+        self.assertEqual(server.complete_turn('t', b'RIFFdata')['text'], 'コトン')
         audio = sent['input'][1]
         self.assertEqual(audio, {'type': 'audio', 'url': 'data:audio/wav;base64,' + base64.b64encode(b'RIFFdata').decode()})
         self.assertEqual(sent['outputSchema'], spot.OUTPUT_SCHEMA)
