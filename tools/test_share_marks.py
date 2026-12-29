@@ -46,9 +46,9 @@ class ShareMarksTest(unittest.TestCase):
         self.assertEqual(md.count('［画面共有開始：名前太郎］'), 1)
 
     def test_render_still_joins_speech_after_a_reaction(self):
-        md, _ = render([dict(start=0, end=1, speaker='名前太郎', text='（うなずき）', reaction=True),
+        md, _ = render([dict(start=0, end=1, speaker='名前太郎', text='（笑）', reaction=True),
                         dict(start=2, end=3, speaker='名前太郎', text='します。', join_previous=True)])
-        self.assertIn('（うなずき）します。', md)
+        self.assertIn('（笑）します。', md)
 
     def test_corrections_cannot_rewrite_a_mark(self):
         turns = [mark('start', 1)]

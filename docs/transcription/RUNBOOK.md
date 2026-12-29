@@ -90,17 +90,17 @@ CODEX_FINAL の発言データを通して読み、前後を読んでも共有�
 
 ## リアクション判定
 
-公開済みの映像付き文字起こしに対して実施する。頭の上下動と、すでに本文に載っている反応の時刻から確認用映像を作る。
+公開済みの映像付き文字起こしに対して実施する。本文に載っている笑い・爆笑・驚き・難色の時刻から確認用映像を作り、会話と照合する。照合する反応が本文になければ実施しない。
 
 ```sh
-python3 tools/nod_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --prepare
-python3 tools/nod_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --match found.json
-python3 tools/nod_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --apply decisions.json
+python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --prepare
+python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --match found.json
+python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --apply decisions.json
 ```
 
-1周目は `candidates.json` の全クリップを見て、うなずき・笑いなど反応らしい動きを広く挙げる。各 ID を `{"id":1,"movements":[{"speaker":"氏名","start":61.0,"end":61.4,"text":"（笑）"}]}` の形式で配列にする。種類が判断できない動きは text を省き、動きがなければ movements を空配列にする。
+1周目は `candidates.json` の全クリップを見て、笑い・驚きなど反応らしい動きを広く挙げる。各 ID を `{"id":1,"movements":[{"speaker":"氏名","start":61.0,"end":61.4,"text":"（笑）"}]}` の形式で配列にする。種類が判断できない動きは text を省き、動きがなければ movements を空配列にする。
 
-2周目は `movements.json` の scenes にある前後各1分の会話と、クリップの動きや必要な原音を突き合わせる。全番号に対して `{"id":1,"accepted":false}` または `{"id":1,"accepted":true,"text":"（爆笑）"}` を配列で返す。採用時は speaker、start、end も訂正できる。種類の表記は（うなずき）（笑）（爆笑）（驚き）（難色）を使う。本文に載っている反応は、見送りなら削除し、訂正があれば反映する。検査に通った本文・字幕・発話データを差し替える。
+2周目は `movements.json` の scenes にある前後各1分の会話と、クリップの動きや必要な原音を突き合わせる。全番号に対して `{"id":1,"accepted":false}` または `{"id":1,"accepted":true,"text":"（爆笑）"}` を配列で返す。採用時は speaker、start、end も訂正できる。種類の表記は（笑）（爆笑）（驚き）（難色）を使う。本文に載っている反応は、見送りなら削除し、訂正があれば反映する。検査に通った本文・字幕・発話データを差し替える。
 
 ## 画面共有判定
 

@@ -11,7 +11,7 @@ from drive_media import media
 from relisten import playback
 from transcribe import save, has_video, union
 
-REACTIONS = ('（笑）', '（爆笑）', '（うなずき）', '（驚き）', '（難色）')
+REACTIONS = ('（笑）', '（爆笑）', '（驚き）', '（難色）')
 WINDOW_SECONDS = 20
 
 
@@ -35,12 +35,11 @@ def collect(base, info, work, folder, turns, *, confirm=False):
         return []
     for a, b in reaction_windows(info['duration']):
         key = str(a)
-        candidates = [item for item in state['candidates'][key] if item['text'] != '（うなずき）']
+        candidates = state['candidates'][key]
         if candidates and key not in state['confirmed']:
             state['confirmed'][key] = inspect(base, info, folder, turns, a, b, 'confirm', candidates)
             save(checkpoint, state)
-    return [reaction for items in state['confirmed'].values() for reaction in items
-            if reaction['text'] != '（うなずき）']
+    return [reaction for items in state['confirmed'].values() for reaction in items]
 
 
 def reaction_frames(info, folder, spans, fps, first=0):
@@ -80,7 +79,7 @@ def inspect(base, info, folder, turns, a, b, phase, candidates=None):
         frames = reaction_frames(info, folder, spans, 1 if phase == 'candidate' else 4)
         if not frames and b-a >= .25:
             raise RuntimeError('反応確認用の映像がありません')
-    labels = tuple(r for r in REACTIONS if r != '（うなずき）')
+    labels = REACTIONS
     packet = dict(phase=phase, start=a, end=b, audio=str(sound), audio_start=max(a, info['offset']),
                   frames=frames, labels=labels, candidates=candidates or [],
                   turns=[t for t in turns if t['start'] < b and t['end'] > a])

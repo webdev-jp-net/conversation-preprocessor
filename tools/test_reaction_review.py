@@ -1,20 +1,20 @@
-"""うなずきを洗い出しと突き合わせの2周で判定する流れを確認する。"""
+"""リアクションを洗い出しと突き合わせの2周で判定する流れを確認する。"""
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nod_review import NOD, apply, main, match, source_key
+from reaction_review import apply, main, match, prepare, source_key
 from quality import rows, write_draft
 
 
-class NodReviewTest(unittest.TestCase):
+class ReactionReviewTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.base, self.output, self.folder = root/'base', root/'output', root/'nod'
+        self.base, self.output, self.folder = root/'base', root/'output', root/'review'
         for path in (self.base, self.output, self.folder):
             path.mkdir()
         video = root/'recording.mp4'
@@ -51,33 +51,37 @@ class NodReviewTest(unittest.TestCase):
 
     def test_only_accepted_movements_are_added(self):
         self.packet()
-        with patch('nod_review.gate', return_value=0):
+        with patch('reaction_review.gate', return_value=0):
             with self.assertRaisesRegex(ValueError, 'すべての動き'):
                 apply(self.base, self.output, self.folder, [dict(id=1, accepted=True)])
             self.assertEqual(apply(self.base, self.output, self.folder, [
-                dict(id=1, accepted=True), dict(id=2, accepted=False)]), 0)
-        nods = [t for t in rows(self.output/'transcript.jsonl') if t['text'] == NOD]
-        self.assertEqual([(t['speaker'], t['start']) for t in nods], [('乙', 105.5)])
+                dict(id=1, accepted=True, text='（笑）'), dict(id=2, accepted=False)]), 0)
+        added = [t for t in rows(self.output/'transcript.jsonl') if t['text'] == '（笑）']
+        self.assertEqual([(t['speaker'], t['start']) for t in added], [('乙', 105.5)])
 
     def test_clips_are_removed_only_after_the_result_is_applied(self):
         root = self.output.parent
         recording = root/'recording'
-        (recording/'work/nod-review').mkdir(parents=True)
+        (recording/'work/reaction-review').mkdir(parents=True)
         (recording/'output').mkdir()
         (recording/'output/metadata.json').write_text(json.dumps(dict(initial='work/local-only/initial')))
-        clip = recording/'work/nod-review/nod-00001.mp4'
+        clip = recording/'work/reaction-review/clip-00001.mp4'
         clip.touch()
-        kept = recording/'work/nod-review/candidates.json'
+        kept = recording/'work/reaction-review/candidates.json'
         kept.touch()
         decisions = root/'decisions.json'
         decisions.write_text('[]')
-        with patch('sys.argv', ['nod_review.py', str(recording), '--apply', str(decisions)]), \
-                patch('nod_review.has_video', return_value=True), patch('nod_review.exit_on_signal'):
+        with patch('sys.argv', ['reaction_review.py', str(recording), '--apply', str(decisions)]), \
+                patch('reaction_review.has_video', return_value=True), patch('reaction_review.exit_on_signal'):
             for code, remains in ((2, True), (0, False)):
-                with patch('nod_review.apply', return_value=code):
+                with patch('reaction_review.apply', return_value=code):
                     self.assertEqual(main(), code)
                 self.assertEqual(clip.exists(), remains)
         self.assertTrue(kept.exists())
+
+    def test_nothing_to_review_stops_without_a_verdict(self):
+        with self.assertRaisesRegex(ValueError, '照合する反応'):
+            prepare({}, self.folder, rows(self.output/'transcript.jsonl'))
 
 
 if __name__ == '__main__':

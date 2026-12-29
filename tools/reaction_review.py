@@ -1,4 +1,4 @@
-"""リアクション判定。映像で拾った動きと既存の反応を会話と照合し、本文に反映する。"""
+"""リアクション判定。本文に載っている反応を映像と会話で照合し、本文に反映する。"""
 import argparse
 import hashlib
 import json
@@ -12,40 +12,8 @@ from quality import gate, install_release, rows, write_draft
 from reactions import REACTIONS, merge
 from transcribe import exit_on_signal, has_video, save
 
-FPS = 10
 CONTEXT = 1.5
 SURROUNDINGS = 60
-NOD = '（うなずき）'
-
-
-def candidates(lines):
-    frames = {}
-    for line in lines:
-        frame, x, y, pitch = map(float, line.split())
-        frames.setdefault(int(frame), []).append((x, y, pitch))
-
-    def adjacent(frame, direction, x, y):
-        for step in range(1, 6):
-            nearby = [face for face in frames.get(frame + direction * step, [])
-                      if abs(face[0]-x) < .04 and abs(face[1]-y) < .04]
-            if len(nearby) != 1:
-                break
-            x, y, pitch = nearby[0]
-            yield pitch
-
-    peaks = []
-    for frame, faces in frames.items():
-        for x, y, pitch in faces:
-            if all(any(pitch-value >= 6 for value in adjacent(frame, direction, x, y))
-                   for direction in (-1, 1)):
-                peaks.append(frame)
-    groups = []
-    for frame in sorted(set(peaks)):
-        if groups and frame-groups[-1][-1] <= FPS:
-            groups[-1].append(frame)
-        else:
-            groups.append([frame])
-    return [(group[0]/FPS, group[-1]/FPS) for group in groups]
 
 
 def digest(output):
@@ -70,36 +38,25 @@ def recorded_reactions(turns):
                            end=turn['end'], speaker=turn['speaker'])
 
 
-def prepare(info, folder, turns=()):
+def prepare(info, folder, turns):
+    spans = sorted({(item['start'], item['end']) for item in recorded_reactions(turns)})
+    if not spans:
+        raise ValueError('照合する反応が本文にありません')
     identity = source_key(info)
     source = media(info['source'])
     folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder) as temporary:
-        stage = Path(temporary)
-        binary = stage/'head-angles'
-        subprocess.run(['swiftc', '-module-cache-path', str(stage/'module-cache'),
-                        str(Path(__file__).with_name('head_angles.swift')), '-o', str(binary)], check=True)
-        with subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-i', source, '-an',
-                               '-vf', 'fps=10,scale=960:540', '-pix_fmt', 'gray',
-                               '-f', 'rawvideo', 'pipe:1'], stdout=subprocess.PIPE) as video:
-            angles = subprocess.run([str(binary)], stdin=video.stdout, capture_output=True,
-                                    text=True, check=True).stdout
-            if video.wait():
-                raise ValueError('映像を読み取れません')
-        items = []
-        spans = set(candidates(angles.splitlines()))
-        spans.update((item['start'], item['end']) for item in recorded_reactions(turns))
-        for index, (first, last) in enumerate(sorted(spans), 1):
-            start = max(0, first-CONTEXT)
-            end = min(info['duration'], last+CONTEXT)
-            clip = f'nod-{index:05d}.mp4'
-            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(start), '-i', source,
-                            '-t', str(end-start), '-an', '-vf', 'scale=960:-2',
-                            '-c:v', 'libx264', '-y', str(folder/clip)], check=True)
-            items.append(dict(id=index, start=start, end=end, clip=clip))
-        if identity != source_key(info):
-            raise ValueError('候補の準備中に録画元が変わりました')
-        save(folder/'candidates.json', dict(source=identity, candidates=items))
+    items = []
+    for index, (first, last) in enumerate(spans, 1):
+        start = max(0, first-CONTEXT)
+        end = min(info['duration'], last+CONTEXT)
+        clip = f'clip-{index:05d}.mp4'
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(start), '-i', source,
+                        '-t', str(end-start), '-an', '-vf', 'scale=960:-2',
+                        '-c:v', 'libx264', '-y', str(folder/clip)], check=True)
+        items.append(dict(id=index, start=start, end=end, clip=clip))
+    if identity != source_key(info):
+        raise ValueError('候補の準備中に録画元が変わりました')
+    save(folder/'candidates.json', dict(source=identity, candidates=items))
 
 
 def load_candidates(base, folder):
@@ -130,8 +87,7 @@ def scenes(movements, turns):
         start = group[0]['start']-SURROUNDINGS
         end = max(item['end'] for item in group)+SURROUNDINGS
         talk = [dict(start=t['start'], end=t['end'], speaker=t['speaker'], text=t['text'])
-                for t in turns if t['end'] > start and t['start'] < end
-                and not (t.get('reaction') and t['text'] == NOD)]
+                for t in turns if t['end'] > start and t['start'] < end]
         marks = [dict(start=item['start'], end=item['end'], speaker=item['speaker'],
                       movement=item['id'], **({'label': item['text']} if 'text' in item else {})) for item in group]
         result.append(sorted(talk+marks, key=lambda row: row['start']))
@@ -191,7 +147,7 @@ def apply(base, output, folder, decisions, *, local_only=False):
         if type(decision.get('accepted')) is not bool:
             raise ValueError('採否は true か false で指定してください')
         item = items[ident]
-        label = decision.get('text', item.get('text', NOD))
+        label = decision.get('text', item.get('text'))
         name = decision.get('speaker', item['speaker'])
         start = decision.get('start', item['start'])
         end = decision.get('end', item['end'])
@@ -231,7 +187,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='source と output を含む録画ディレクトリ')
     operation = parser.add_mutually_exclusive_group(required=True)
-    operation.add_argument('--prepare', action='store_true', help='頭の上下動と本文の反応から確認用映像を生成する')
+    operation.add_argument('--prepare', action='store_true', help='本文の反応から確認用映像を生成する')
     operation.add_argument('--match', type=Path, metavar='MOVEMENTS_JSON',
                            help='1周目で映像から挙げた動きを読み込み、周辺の会話と並べる')
     operation.add_argument('--apply', type=Path, metavar='DECISIONS_JSON',
@@ -240,7 +196,7 @@ def main():
     exit_on_signal()
     recording = args.recording.resolve()
     output = recording/'output'
-    folder = recording/'work/nod-review'
+    folder = recording/'work/reaction-review'
     try:
         metadata = json.loads((output/'metadata.json').read_text())
         base = recording/metadata['initial']
@@ -259,7 +215,7 @@ def main():
         code = apply(base, output, folder, json.loads(args.apply.read_text()),
                      local_only=local_only)
         if not code:
-            for clip in folder.glob('nod-*.mp4'):
+            for clip in folder.glob('clip-*.mp4'):
                 clip.unlink()
         return code
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
