@@ -5,16 +5,7 @@ import tempfile
 from pathlib import Path
 from drive_media import media
 
-from transcribe import AUDIO_JOIN, DIALOGUE, union, SPEECH, run, audio_groups
-
-def unresolved_plan(turns, issues, duration):
-    """Plan once across both reasons and preserve the source turn numbers."""
-    ids = set(issues.get('聞き直し', ())) | set(issues.get('話者未確認', ()))
-    intervals = [(turns[n-1]['start'], turns[n-1]['end'], n) for n in ids]
-    return [dict(start=max(0, group[0][0]-.6),
-                 end=min(duration, max(b for _,b,_ in group)+.6),
-                 turns=[n for _,_,n in group])
-            for group in audio_groups(intervals)]
+from transcribe import AUDIO_JOIN, DIALOGUE, union, SPEECH, run
 
 
 def enhanced_dialogue(base, info, a, b):
@@ -64,8 +55,8 @@ def playback(base: Path, intervals, slow=False):
         start=max(a,info['offset'])
         if start >= b:
             continue
-        pcm.extend(subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),
-            '-i',media(info['source']),'-map',f"0:{info['track']}",'-t',str(b-start),
+        pcm.extend(subprocess.check_output(['ffmpeg','-nostdin','-v','error','-ss',str(start),'-t',str(b-start),
+            '-i',media(info['source']),'-map',f"0:{info['track']}",
             '-af',filters,'-ar',str(rate),'-ac','1','-f','s16le','-']))
     buf=io.BytesIO()
     with wave.open(buf,'wb') as out:
@@ -79,49 +70,12 @@ if __name__=='__main__':
     import base64
     parser=argparse.ArgumentParser()
     parser.add_argument('base',type=Path)
-    parser.add_argument('intervals',type=float,nargs='*')
-    parser.add_argument('--draft',type=Path)
-    parser.add_argument('--turns',type=int,nargs='+')
+    parser.add_argument('intervals',type=float,nargs='+',help='開始秒と終了秒の組')
     parser.add_argument('--slow',action='store_true')
-    parser.add_argument('--unresolved',action='store_true',help='聞き直しと話者未確認をまとめて処理')
-    parser.add_argument('--plan',action='store_true',help='統合結果だけを表示')
-    parser.add_argument('--enhance-dialogue',action='store_true')
     args=parser.parse_args()
-    if args.enhance_dialogue and (not args.unresolved or args.slow or args.plan):
-        parser.error('--enhance-dialogue は --unresolved と組み合わせてください')
-    if args.plan and not args.unresolved:
-        parser.error('--plan には --unresolved が必要です')
-    if args.unresolved:
-        from quality import check, rows
-        if not args.draft or args.intervals or args.turns:
-            parser.error('--unresolved は --draft と一緒に使い、区間指定は省略してください')
-        turns=rows(args.draft/'transcript.jsonl')
-        duration=json.loads((args.base/'processing.json').read_text())['duration']
-        plan=unresolved_plan(turns,check(args.base,args.draft),duration)
-        if args.plan or not plan:
-            print(json.dumps(plan))
-            raise SystemExit(0)
-        if args.enhance_dialogue:
-            info=json.loads((args.base/'processing.json').read_text())
-            for item in plan:
-                record=enhanced_dialogue(args.base,info,item['start'],item['end'])
-                print(json.dumps(dict(record,turns=item['turns']),ensure_ascii=False),flush=True)
-            raise SystemExit(0)
-        for item in plan:
-            args.intervals.extend([item['start'],item['end']])
-    if args.turns:
-        if not args.draft or args.intervals:
-            parser.error('発言番号と下書きを指定してください')
-        turns=[json.loads(line) for line in (args.draft/'transcript.jsonl').read_text().splitlines()]
-        duration=json.loads((args.base/'processing.json').read_text())['duration']
-        for n in args.turns:
-            if not 1<=n<=len(turns):
-                parser.error(f'発言番号が範囲外です {n}')
-            turn=turns[n-1]
-            args.intervals.extend([max(0,turn['start']-.65),min(duration,turn['end']+.65)])
-    if not args.intervals or len(args.intervals)%2:
+    if len(args.intervals)%2:
         parser.error('開始秒、終了秒を組にしてください')
     ranges=list(zip(args.intervals[::2],args.intervals[1::2]))
-    if args.slow and not args.unresolved:
-        ranges=union(ranges,join=0 if args.turns else AUDIO_JOIN)
+    if args.slow:
+        ranges=union(ranges,join=AUDIO_JOIN)
     print(base64.b64encode(playback(args.base,ranges,args.slow)).decode())

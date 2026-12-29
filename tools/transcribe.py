@@ -38,21 +38,6 @@ def union(spans, join: float=0):
 AUDIO_JOIN = 1.2
 
 
-def audio_groups(intervals):
-    """Group (start, end, id) once, keeping original offsets for extraction."""
-    group: list[tuple[float, float, object]] = []
-    end = 0.0
-    for item in sorted(intervals):
-        if group and item[0] > end + AUDIO_JOIN:
-            yield group
-            group = []
-        end = max(end, item[1]) if group else item[1]
-        group.append(item)
-    if group:
-        yield group
-
-
-
 def missing(spans, segments):
     gaps = list(spans)
     for x,y in union((s['start'],s['end']) for s in segments if norm(s['text'])):
