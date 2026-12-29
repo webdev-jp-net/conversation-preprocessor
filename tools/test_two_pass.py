@@ -105,7 +105,7 @@ class TwoPassTest(unittest.TestCase):
             checked = [line.removeprefix('LOCAL_CHECKLIST - [x] ')
                        for line in result.stdout.splitlines()
                        if line.startswith('LOCAL_CHECKLIST - [x] ')]
-            expected = [step + ('（該当なし）' if step in ('画面共有の判定', '文字にできなかった声の聞き取り') else '') for step in STEPS[:-1]]
+            expected = [step + ('（該当なし）' if step == '画面共有の判定' else '') for step in STEPS[:-1]]
             self.assertEqual(checked, [*expected, '出力先からの本文参照確認'])
             self.assertEqual(json.loads((root/'output/metadata.json').read_text())['screen_share'], 'not_applicable')
 

@@ -502,7 +502,7 @@ def validate_summary(summary):
     return summary
 
 
-def publish(base, draft, dest, summary=None, *, screen_share=None, marked=False):
+def publish(base, draft, dest, summary=None, *, screen_share=None):
     if summary is not None:
         summary = validate_summary(summary)
     if dest.exists() and (base.is_relative_to(dest) or draft.is_relative_to(dest)):
@@ -512,8 +512,7 @@ def publish(base, draft, dest, summary=None, *, screen_share=None, marked=False)
         stage=Path(temp)/'release'
         stage.mkdir()
         original = rows(draft/'transcript.jsonl')
-        # 聞き取りまで済んだ下書きには、必要な印がすでに入っている。
-        windows = [] if marked else rows(base/'transcript.jsonl')
+        windows = rows(base/'transcript.jsonl')
         turns = publication_turns(original, windows)
         if turns == original:
             for name in ['transcript.jsonl','transcript.md','transcript.srt','speakers.json']:

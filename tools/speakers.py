@@ -280,9 +280,12 @@ def voice_owners(turns):
     return {voice: name for voice, (name, count) in top.items() if count > 1}
 
 
-def voices_in(turn, spans, owners):
-    """Return who was heard when in this turn, by name where the voice is known."""
-    return [[a, b, owners.get(v, v)] for a, b, v in spans if a < turn['end'] and turn['start'] < b]
+def surroundings(turns, number, spans, owners):
+    """Return who was heard when in this line, by name where the voice is known, and the lines around it."""
+    turn = turns[number-1]
+    say = lambda some: [[t['speaker'], t['text']] for t in some]
+    return dict(voices=[[a, b, owners.get(v, v)] for a, b, v in spans if a < turn['end'] and turn['start'] < b],
+                before=say(turns[max(0, number-3):number-1]), after=say(turns[number:number+2]))
 
 
 def prune_anchors(turns, anchors):

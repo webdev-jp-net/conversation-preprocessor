@@ -112,14 +112,15 @@ class QualityTest(unittest.TestCase):
                 self.assertEqual(json.loads((output/'metadata.json').read_text()),
                                  dict(initial='initial', audio_reviewed=code == 0, reactions_reviewed=True))
 
-    def test_missing_words_are_filled_and_read_before_other_doubts(self):
-        from unittest.mock import patch
-        from audio_review import remaining
-        doubt = dict(self.turns[0], flags=['話者照合待ち'])
-        unknown = dict(self.turns[0], start=5.85, end=5.9, speaker='', text='［判別不明音］')
-        with patch('audio_review.recording_tracks', return_value=[]):
-            self.assertEqual([item['line'] for item in remaining(self.base, [doubt, unknown])], [2])
-            self.assertEqual([item['line'] for item in remaining(self.base, [doubt])], [1])
+    def test_audio_review_does_not_start_with_unknown_sounds(self):
+        from audio_review import review
+        output = self.base.parent/'output'
+        self.turns.append(dict(segment=0, start=5.85, end=5.9, speaker='', text='［判別不明音］'))
+        self.write()
+        shutil.copytree(self.draft, output)
+        save(output/'metadata.json', dict(initial='initial'))
+        with self.assertRaisesRegex(ValueError, '1件あります'):
+            review(self.base.parent)
 
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
