@@ -72,13 +72,13 @@ def delivered():
 
 
 def unread(folder, session):
-    """Lines of the transcript and the dictionary that never reached the reader's screen."""
+    """Lines of the transcript and its materials that never reached the reader's screen."""
     screen = '\n'.join(
         words(block.get('content')) for entry in record(session) if entry.get('type') == 'user'
         for block in ((entry.get('message') or {}).get('content') or [])
         if isinstance(block, dict) and block.get('type') == 'tool_result')
     missing = {}
-    for name in ('transcript.json', 'dictionary.tsv'):
+    for name in ('transcript.json', 'dictionary.tsv', 'supplement.txt'):
         if (folder/name).is_file():
             rows = [row for row in (folder/name).read_text(encoding='utf-8').splitlines() if row.strip(' []')]
             missing[name] = sum(row not in screen for row in rows)
@@ -184,6 +184,11 @@ def collect(folder, token, session, answer):
         raise ValueError('通読の結果が JSON で返されていません') from None
     if not isinstance(result, dict) or result.get('token') != token or not result.keys() <= FIELDS:
         raise ValueError('通読の結果が、今回の指示文に対するものではありません')
+    return checked(result)
+
+
+def checked(result):
+    """Fill in the fields a reader left out and refuse any of the wrong shape."""
     if not isinstance(result.setdefault('summary', ''), str):
         raise ValueError('通読の結果の summary は、文章で返してください')
     for field in ('corrections', 'lines'):

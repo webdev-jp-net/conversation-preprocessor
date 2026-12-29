@@ -1,5 +1,7 @@
 """Text-only review of a copy of the speaker draft."""
 import json
+import os
+import shutil
 from review_pages import pages
 
 from quality import UNKNOWN_SOUND, continues, previous_speech, rows, write_draft, validate_summary, validate_notes
@@ -103,10 +105,20 @@ def ask(phase, turns, end):
 READER_ATTEMPTS = 3
 
 
-def read_through(turns, stage, dictionary=None):
-    """Dedicated readers grasp the meeting as its summary and correct the transcript in that light."""
+# Putting senseless words right takes an understanding of the whole meeting.
+MAIN_STEP = 3
+
+
+def read_through(turns, stage, dictionary=None, supplement=None):
+    """Dedicated readers grasp the meeting as its summary and correct the transcript in that light.
+
+    With a supplement given, even an empty one, the agent that started the command does MAIN_STEP itself.
+    """
     summary = ''
     for number, instruction in enumerate(local_reader.instructions(), 1):
+        if number == MAIN_STEP and supplement is not None:
+            main_read(turns, stage/'main', instruction, dictionary, summary, supplement)
+            continue
         summary = read_once(turns, stage/f'reader-{number}', instruction, dictionary, summary) or summary
     return summary
 
@@ -129,6 +141,57 @@ def read_once(turns, folder, instruction, dictionary=None, summary=''):
             print('LOCAL_READER 差し戻し', str(exc), flush=True)
     else:
         raise RuntimeError(f'全体の通読を{READER_ATTEMPTS}回差し戻しても完了できませんでした')
+    apply_result(turns, result)
+    return result['summary']
+
+
+def main_read(turns, folder, instruction, dictionary=None, summary='', supplement=''):
+    """The agent that started the command reads the whole meeting itself and corrects it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [dict(line=n, start=t['start'], speaker=t['speaker'], text=t['text'],
+                  join_previous=bool(t.get('join_previous')),
+                  **({'notes': [note['detail'] for note in t['notes']]} if t.get('notes') else {}))
+             for n, t in enumerate(turns, 1)]
+    (folder/'transcript.json').write_text(
+        '[\n' + ',\n'.join(json.dumps(line, ensure_ascii=False) for line in lines) + '\n]\n', encoding='utf-8')
+    if dictionary and dictionary.is_file():
+        shutil.copyfile(dictionary, folder/'dictionary.tsv')
+    if supplement.strip():
+        (folder/'supplement.txt').write_text(supplement, encoding='utf-8')
+    print('LOCAL_MAIN_READ 起動したあなた自身が読んで直す。担当やサブエージェントに任せない。', instruction)
+    for name, use in (('transcript.json', '本文'), ('dictionary.tsv', '辞書'),
+                      ('supplement.txt', '間違いも多い別の聞き取り。会話の意味と音の両方に合うときだけ手掛かりにする')):
+        if (folder/name).is_file():
+            print('LOCAL_MAIN_READ_FILE', folder/name, use)
+    print('LOCAL_MAIN_READ_SUMMARY', json.dumps(summary, ensure_ascii=False))
+    print('Read で全部を開いて読み終えてから、直した内容を1行の JSON で送る。'
+          '例: {"corrections":{"35":"誤認識です。"},"lines":{"12":"名前太郎"},"join":[13],"break":[]}')
+    session = os.environ.get('CLAUDE_CODE_SESSION_ID')
+    if not session:
+        print('LOCAL_MAIN_READ 注意: セッション記録がない環境のため、全行を開いたかを確かめられません')
+    while True:
+        print('LOCAL_MAIN_READ 応答待ち', flush=True)
+        try:
+            result = json.loads(input())
+            if not isinstance(result, dict) or not result.keys() <= local_reader.FIELDS - {'token', 'summary'}:
+                raise ValueError('corrections・lines・join・break だけを指定してください')
+            result = local_reader.checked(result)
+            missing = local_reader.unread(folder, session) if session else {}
+            if missing:
+                raise ValueError('画面に出ていない行があります。Read で開いて読んでから送り直してください: '
+                                 + json.dumps(missing, ensure_ascii=False))
+        except EOFError:
+            raise RuntimeError('起動したエージェントが直した内容を返さなかったため、既存の成果物を維持します') from None
+        except ValueError as exc:
+            print('LOCAL_MAIN_READ 再送', exc, flush=True)
+            continue
+        if not apply_result(turns, result, 'LOCAL_MAIN_READ'):
+            return
+        print('LOCAL_MAIN_READ 再送 反映できなかった分だけを直して送ってください。取り下げる場合は {} を送ってください', flush=True)
+
+
+def apply_result(turns, result, label='LOCAL_READER'):
+    """Apply one reading's corrections, show each change, and return what was refused."""
     names = {t['speaker'] for t in turns if t.get('speaker')}
     changes = [({'lines': {key: value}}, 'lines', [int(key)]) for key, value in result['lines'].items()]
     # A word split over neighbouring lines is corrected on all of them or on none.
@@ -160,13 +223,13 @@ def read_once(turns, folder, instruction, dictionary=None, summary=''):
             was, now = ((speaker, t['speaker']) if field == 'lines' else (text, t['text'])
                         if field == 'corrections' else (joined, bool(t.get('join_previous'))))
             if was != now:
-                print('LOCAL_READER_CHANGE', json.dumps(
+                print(f'{label}_CHANGE', json.dumps(
                     {'line': n, 'field': field, 'before': was, 'after': now}, ensure_ascii=False))
-    print('LOCAL_READER_APPLIED', json.dumps(applied, ensure_ascii=False))
-    print('LOCAL_READER_REJECTED', json.dumps(rejected, ensure_ascii=False), flush=True)
+    print(f'{label}_APPLIED', json.dumps(applied, ensure_ascii=False))
+    print(f'{label}_REJECTED', json.dumps(rejected, ensure_ascii=False), flush=True)
     if result['summary']:
-        print('LOCAL_READER_SUMMARY', json.dumps(result['summary'], ensure_ascii=False), flush=True)
-    return result['summary']
+        print(f'{label}_SUMMARY', json.dumps(result['summary'], ensure_ascii=False), flush=True)
+    return rejected
 
 
 def blocks(turns):

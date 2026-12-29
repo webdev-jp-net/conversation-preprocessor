@@ -9,6 +9,16 @@ import local_reader
 from local_quality_review import output_version, recording_lock
 from local_review import read_through
 from quality import gate, install_release, rows, write_draft
+from supplement import read_text, supplied
+
+
+def supplement_text(recording):
+    path = supplied(recording/'source/recording.mp4')
+    try:
+        return read_text(path) if path else ''
+    except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+        print('補助書き起こしを読み取れないため、使わずに続行します', type(exc).__name__, flush=True)
+        return ''
 
 
 def main():
@@ -29,7 +39,8 @@ def main():
                 draft = Path(temp)/'output'
                 shutil.copytree(output, draft)
                 turns = rows(draft/'transcript.jsonl')
-                summary = read_through(turns, Path(temp)/'reader', recording.parent/'dictionary.tsv')
+                summary = read_through(turns, Path(temp)/'reader', recording.parent/'dictionary.tsv',
+                                       supplement_text(recording))
                 (draft/'summary.txt').write_text(summary+'\n', encoding='utf-8')
                 anchors = json.loads((draft/'speakers.json').read_text())
                 spans = {}
