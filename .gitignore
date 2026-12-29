@@ -3,6 +3,10 @@
 /runtime/
 /catalog/series.tsv
 
+# Claude Code worktrees and personal settings
+/.claude/worktrees/
+/.claude/settings.local.json
+
 # Local credentials and environment configuration
 .env
 .env.*

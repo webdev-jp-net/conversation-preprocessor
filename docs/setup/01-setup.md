@@ -116,6 +116,8 @@ tesseract --tessdata-dir runtime/cache/tessdata --list-langs
 
 ## 利用者固有の設定
 
+Claude Code の TODO は `.claude/settings.json` で有効にしている。
+
 録画の保存先はローカル MP4 または Google Drive を利用できる。Drive の認証設定は、現在の録画処理手順の Drive に関する項目から参照できる。
 
 台帳には各利用者のシリーズ情報を登録する。台帳の作成方法は [台帳の運用](../catalog/RUNBOOK.md) に記載している。`recordings/`、`runtime/`、`catalog/series.tsv` は Git の管理対象外となっている。
