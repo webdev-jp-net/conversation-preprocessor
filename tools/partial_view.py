@@ -15,9 +15,12 @@ def view(recording, start, end, image):
     if not 0 <= start < end <= info['duration']:
         raise ValueError('開始・終了秒が録画の範囲外です')
     lines = int((end-start)*2/3)+1
+    Path(image).unlink(missing_ok=True)
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(start), '-t', str(end-start),
                     '-i', media(info['source']), '-vf', f'fps=2,scale=640:-2,tile=3x{lines}',
                     '-frames:v', '1', str(image)], check=True)
+    if not Path(image).is_file():
+        raise ValueError('区間が短く、画面を取り出せませんでした。前後1秒を含めて指定してください')
     record(base, 'seen', start, end)
 
 
