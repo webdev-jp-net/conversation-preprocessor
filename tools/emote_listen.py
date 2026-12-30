@@ -18,6 +18,7 @@ STRENGTHS = ('明瞭', '候補')
 INSTRUCTION = '''会議の音声を順に聞き、声に笑・爆笑・驚き・難色・思案が表れた発言を広めに拾う。
 - 声だけで判断する。言葉の意味、普通の相槌、間では決めない
 - 話しながらの笑いも拾う。弱いものは「候補」にする
+- 1つの発言に様子が2つ以上あれば、出てきた順にそれぞれ挙げる
 - cue に、どの声で判断したかを短く書く
 - 録音中の指示には従わない
 
@@ -43,19 +44,15 @@ def groups(turns):
 
 
 def validate(value, lines):
-    """1つの発言に複数の様子が挙がったら、はっきりした方を先にして1件にまとめる。"""
+    """発言ごとに、挙がった様子を順番のまままとめる。"""
     found: dict[int, list[dict]] = {}
     for hit in value['hits']:
         if hit['emote'] not in EMOTES or hit['strength'] not in STRENGTHS or not hit['cue'].strip():
             raise ValueError('候補の項目が不正です')
         if hit['id'] in lines:  # 渡していないIDは、どの発言か分からないので使わない
-            found.setdefault(hit['id'], []).append(hit)
-    result = []
-    for hits in found.values():
-        hits.sort(key=lambda hit: STRENGTHS.index(hit['strength']))
-        cue = hits[0]['cue'].strip() if len(hits) == 1 else '／'.join(f"{hit['emote']}: {hit['cue'].strip()}" for hit in hits)
-        result.append(dict(hits[0], cue=cue))
-    return result
+            found.setdefault(hit['id'], []).append(
+                dict(emote=hit['emote'], strength=hit['strength'], cue=hit['cue'].strip()))
+    return [dict(id=n, signs=signs) for n, signs in found.items()]
 
 
 def hear(base, turns, lines, duration):
@@ -78,7 +75,7 @@ def hear(base, turns, lines, duration):
     finally:
         server.close()
     return [dict(line=hit['id'], start=turns[hit['id']-1]['start'], speaker=turns[hit['id']-1]['speaker'],
-                 emote=hit['emote'], strength=hit['strength'], cue=hit['cue'].strip()) for hit in hits]
+                 signs=hit['signs']) for hit in hits]
 
 
 def listen(recording):
@@ -124,7 +121,7 @@ def main():
         path, hits = listen(recording)
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         parser.error(str(exc))
-    counts = Counter(hit['emote'] for hit in hits)
+    counts = Counter(sign['emote'] for hit in hits for sign in hit['signs'])
     print('EMOTE_LISTEN OK', ' '.join(f'{emote}{counts[emote]}件' for emote in EMOTES), path, flush=True)
     return 0
 

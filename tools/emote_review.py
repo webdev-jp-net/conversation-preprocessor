@@ -13,7 +13,7 @@ import subprocess
 from emote_listen import listen
 from local_quality_review import revise_output
 from quality import rows, write_draft
-from reactions import EMOTES, REACTIONS, mark_emotes
+from reactions import EMOTES, REACTIONS, mark_emotes, written
 from screen_share import opened
 from transcribe import exit_on_signal, has_video, save
 
@@ -28,22 +28,28 @@ SHARED = 'crop=iw/4:iw/4*9/16:iw*3/4:(ih-oh)/2,'
 
 
 def candidates(turns, hits):
-    """本文に反応の表記がある行は、すでに決まっているので除く。"""
+    """本文の表記だけで決まっている行を除く。"""
     by_start = {(turn['start'], turn['speaker']): n for n, turn in enumerate(turns, 1)}
     result = []
     for hit in hits:
         n = by_start.get((hit['start'], hit['speaker']))
-        if n and not any(label in turns[n-1]['text'] for label in REACTIONS):
+        text = turns[n-1]['text'] if n else ''
+        if n and text.strip() not in REACTIONS and {sign['emote'] for sign in hit['signs']}-set(written(text)):
             result.append(dict(hit, line=n))
     return sorted(result, key=lambda hit: hit['line'])
 
 
 def means(item):
     """画像が要るかどうかで決め方を分ける。声に複数の様子がある候補は、必ず画像を見る。"""
-    single = '／' not in item['cue']
-    if single and item['emote'] == '笑' and item['strength'] == '明瞭':
+    kinds = {sign['emote'] for sign in item['signs']}
+    if kinds == {'笑'} and any(sign['strength'] == '明瞭' for sign in item['signs']):
         return 'voice'
-    return 'text' if single and item['emote'] == '思案' else 'image'
+    return 'text' if kinds == {'思案'} else 'image'
+
+
+def clear(item):
+    """はっきり聞こえた様子だけを、順番のまま重複なく返す。"""
+    return list(dict.fromkeys(sign['emote'] for sign in item['signs'] if sign['strength'] == '明瞭'))
 
 
 def shared_lines(turns):
@@ -99,14 +105,13 @@ def begin(recording, folder):
     state = dict(items=items, settled={}, decided={})
     if not has_video(base):
         # 突き合わせる画像がないので、はっきり聞こえたものだけを採る。
-        state['items'], state['settled'] = [], {str(item['line']): {'emote': item['emote']} if item['strength'] == '明瞭'
-                            else {'emote': None} for item in items}
+        state['items'], state['settled'] = [], {str(item['line']): {'emote': clear(item) or None} for item in items}
         state['voices'] = items
         return state
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     state['voices'] = [item for item in items if means(item) == 'voice']
-    state['settled'] = {str(item['line']): {'emote': item['emote']} for item in state['voices']}
+    state['settled'] = {str(item['line']): {'emote': ['笑']} for item in state['voices']}
     seen = [item for item in items if means(item) == 'image']
     state['items'] = [item for item in items if means(item) == 'text']+seen
     if seen:
@@ -135,18 +140,18 @@ def show(state, turns, folder, command):
           folder/f'page-{number:03d}.png' if looked else '画像なし')
     for row, item in enumerate(page, 1):
         turn = turns[item['line']-1]
-        print(f"{row}段目" if looked else '-', json.dumps(dict(line=item['line'], speaker=turn['speaker'], text=turn['text'], voice=item['emote'],
-                                         strength=item['strength'], cue=item['cue'], **around(turns, item['line'])), ensure_ascii=False))
+        print(f"{row}段目" if looked else '-', json.dumps(dict(line=item['line'], speaker=turn['speaker'], text=turn['text'],
+                                         voice=item['signs'], **around(turns, item['line'])), ensure_ascii=False))
     print((f'1段が1つの発言で、左から時刻順に{CUTS}カット。映っている人の顔と、声の手がかりを突き合わせて emote を決めてください。\n' if looked else
            '声の手がかりと前後の会話から emote を決めてください。画像は要りません。\n')
           + ''.join(f'- {emote}: {meaning}\n' for emote, meaning in EMOTES.items())
-          + '声の候補に限らず、声・顔・前後の会話 before・after に合う値を選んで付けます。値は、その時の本人の様子を表します。\n'
-          '2つ以上合うときは、声と顔に強く出ている方にします。笑いながら不満を言っていれば、不満は文字で分かるので笑です。\n'
+          + '声の候補 voice に限らず、声・顔・前後の会話 before・after に合う値を選んで付けます。値は、その時の本人の様子を表します。\n'
+          '同時に出ている様子も、途中で切り替わった様子も、すべて付けます。並びは出てきた順です。値ごとに別々の手がかりがあるときだけ足し、迷ったからという理由で並べません。爆笑には笑を重ねません。\n'
           '思案は、本人の中で答えがまだ決まっていないと、セリフか前後の会話から言えるときに付けます。決まっていることを説明する途中の言いよどみや、探し物、名前の思い出しには付けません。\n'
           'どの値を付けても、事実と異なる意味を持たせてしまうときだけ null にし、どの値がどの手がかりと食い違うかを why に書いてください。\n'
           'cue は声から聞き取った言葉で、text と違うことがあります。別の人の声だと分かるときは、本人の様子に数えないでください。\n'
           +('顔が見えないときや、別の人が映っているときは、爆笑も含めて声の手がかりで決めてください。見る画像はこの1枚だけです。\n' if looked else '')
-          +f"""答え方 {command} --answer '{{"{page[0]['line']}": {{"emote": "値"}}, "行番号": {{"emote": null, "why": "食い違う値と手がかり"}}}}'""",
+          +f"""答え方 {command} --answer '{{"{page[0]['line']}": {{"emote": ["値"]}}, "行番号": {{"emote": null, "why": "食い違う値と手がかり"}}}}'""",
           flush=True)
 
 
@@ -156,12 +161,13 @@ def accept(state, reply):
         raise ValueError('表示した行番号のすべてに1回ずつ答えてください: '+'、'.join(sorted(page, key=int)))
     for line, answer in reply.items():
         if not isinstance(answer, dict) or not {'emote'} <= answer.keys() <= {'emote', 'why'}:
-            raise ValueError(f'{line}行目は {{"emote": 値}} の形で答えてください')
+            raise ValueError(f'{line}行目は {{"emote": ["値"]}} の形で答えてください')
         if answer['emote'] is None:
             if not isinstance(answer.get('why'), str) or not answer['why'].strip():
                 raise ValueError(f'{line}行目に emote を付けない理由を why に書いてください')
-        elif answer['emote'] not in EMOTES:
-            raise ValueError(f"{line}行目の値は {'・'.join(EMOTES)} か null にしてください")
+        elif (not isinstance(answer['emote'], list) or not answer['emote'] or any(e not in EMOTES for e in answer['emote'])
+              or len(set(answer['emote'])) != len(answer['emote']) or {'笑', '爆笑'} <= set(answer['emote'])):
+            raise ValueError(f"{line}行目は {'・'.join(EMOTES)} を重複なく並べた配列か null にしてください。爆笑には笑を重ねません")
     state['decided'].update(reply)
 
 
@@ -175,9 +181,10 @@ def finish(recording, state):
         by_start = {(turn['start'], turn['speaker']): turn for turn in turns}
         answers = state['settled'] | state['decided']
         for item in state['voices']+state['items']:
-            emote = answers[str(item['line'])]['emote']
-            if emote:
-                by_start[item['start'], item['speaker']]['emote'] = emote
+            turn = by_start[item['start'], item['speaker']]
+            emotes = answers[str(item['line'])]['emote'] or []
+            if emotes:
+                turn['emote'] = [e for e in turn.get('emote', []) if e not in emotes]+emotes
         write_draft(stage, turns)
         metadata = json.loads((stage/'metadata.json').read_text())
         save(stage/'metadata.json', dict(metadata, reactions_reviewed=True))
@@ -187,7 +194,7 @@ def finish(recording, state):
     if code:
         print(checked.getvalue(), end='')
     else:
-        counts = Counter(turn['emote'] for turn in rows(recording/'output/transcript.jsonl') if 'emote' in turn)
+        counts = Counter(emote for turn in rows(recording/'output/transcript.jsonl') for emote in turn.get('emote', []))
         print('EMOTE_REVIEW OK', ' '.join(f'{emote}{counts[emote]}件' for emote in EMOTES),
               recording/'output/transcript.md', flush=True)
     return code

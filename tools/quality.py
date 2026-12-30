@@ -11,7 +11,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from reactions import EMOTES, REACTIONS, isolated, mark_emotes
+from reactions import REACTIONS, isolated, mark_emotes, valid
 from transcribe import MODELS, cer, has_video, missing, norm, spoken, stamp, save
 
 
@@ -310,7 +310,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 or (spoken(t) and a < last and not simultaneous)):
             issues['時刻逆転・重複・範囲外'].append(n)
         last_start = a
-        if 'emote' in t and (t['emote'] not in EMOTES or t['text'].strip() in REACTIONS and t['text'].strip() != f"（{t['emote']}）"):
+        if 'emote' in t and not valid(t):
             issues['emoteの値不正'].append(n)
         if share:
             if (t['text'] != SHARE_TEXT.get(share) or not t.get('speaker', '').strip()

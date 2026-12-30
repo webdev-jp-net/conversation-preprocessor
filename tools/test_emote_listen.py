@@ -22,7 +22,7 @@ class EmoteListenTest(unittest.TestCase):
         (self.root/'work/initial').mkdir(parents=True)
         (self.root/'work/initial/processing.json').write_text(json.dumps(dict(duration=300, offset=1.5)))
         (self.root/'output/metadata.json').write_text(json.dumps(dict(initial='work/initial')))
-        self.turns = [turn(0), turn(3, '［画面共有開始］', share='start'), turn(60), turn(70, '（笑）', emote='笑'),
+        self.turns = [turn(0), turn(3, '［画面共有開始］', share='start'), turn(60), turn(70, '（笑）', emote=['笑']),
                       turn(100, '［判別不明音］'), turn(200)]
         self.write()
         self.asked = []
@@ -74,11 +74,10 @@ class EmoteListenTest(unittest.TestCase):
         self.listen()
         self.assertEqual(len(self.asked), 3)
 
-    def test_two_signs_in_one_utterance_are_both_kept(self):
+    def test_every_sign_in_one_utterance_is_kept_in_order(self):
         hit = dict(id=1, emote='笑', strength='候補', cue='笑い息')
-        self.assertEqual(validate({'hits': [hit]}, [1]), [hit])
         both = validate({'hits': [hit, dict(hit, emote='驚き', strength='明瞭', cue='跳ねる声'), dict(hit, id=9)]}, [1])
-        self.assertEqual(both, [dict(id=1, emote='驚き', strength='明瞭', cue='驚き: 跳ねる声／笑: 笑い息')])
+        self.assertEqual([(h['id'], [sign['emote'] for sign in h['signs']]) for h in both], [(1, ['笑', '驚き'])])
         for wrong in (dict(hit, emote='喜び'), dict(hit, cue=' ')):
             with self.assertRaises(ValueError):
                 validate({'hits': [wrong]}, [1])

@@ -13,6 +13,10 @@ from emote_review import main
 from quality import rows, write_draft
 
 
+def sign(emote='笑', strength='候補'):
+    return dict(emote=emote, strength=strength, cue='声の特徴')
+
+
 def turn(start, text='話します。', **extra):
     return dict(segment=0, start=start, end=start+1, speaker='名前太郎', text=text, flags=[], **extra)
 
@@ -33,12 +37,11 @@ class EmoteReviewTest(unittest.TestCase):
         (base/'processing.json').write_text(json.dumps(dict(source=str(video), duration=20, offset=0)))
         (output/'metadata.json').write_text(json.dumps(dict(initial='work/initial', reactions_reviewed=False)))
         (output/'speakers.json').write_text('{}')
-        self.turns = [turn(0, emote='驚き'), dict(turn(1.2, '［画面共有開始］', share='start'), end=1.3),
+        self.turns = [turn(0, emote=['驚き']), dict(turn(1.2, '［画面共有開始］', share='start'), end=1.3),
                       *(turn(n) for n in range(2, 10)), turn(12, '（笑）')]
         write_draft(output, self.turns)
-        self.strengths = ['候補']*10
-        self.hits = [dict(line=0, start=t['start'], speaker=t['speaker'], emote='笑', strength=s, cue='語尾が弾む')
-                     for t, s in zip([t for t in self.turns if not t.get('share')], self.strengths)]
+        self.hits = [dict(line=0, start=t['start'], speaker=t['speaker'], signs=[sign()])
+                     for t in self.turns if not t.get('share')]
         for patcher in (patch.object(emote_review, 'listen', side_effect=lambda recording: self.listened()),
                         patch('local_quality_review.gate', return_value=0), patch.object(emote_review, 'exit_on_signal')):
             patcher.start()
@@ -72,44 +75,54 @@ class EmoteReviewTest(unittest.TestCase):
         self.assertLess(raw[60*width+60], 60)  # 共有前は全画面を縮めるので、左側は黒い
         self.assertGreater(raw[(139+60)*width+60], 200)  # 共有中は話している人だけを切り抜く
         lines = [1, 3, 4, 5, 6, 7]
-        for wrong in ({'1': {'emote': '笑'}}, {str(n): {'emote': None} for n in lines},
-                      {str(n): {'emote': '喜び'} for n in lines}):
+        for wrong in ({'1': {'emote': ['笑']}}, {str(n): {'emote': None} for n in lines},
+                      *({str(n): {'emote': emote} for n in lines} for emote in ('笑', [], ['喜び'], ['笑', '笑'], ['笑', '爆笑']))):
             self.assertIn('再送', self.command(wrong))
-        second = self.command({**{str(n): {'emote': '難色'} for n in lines[1:]}, '1': {'emote': None, 'why': '真顔'}})
+        second = self.command({**{str(n): {'emote': ['笑', '難色']} for n in lines[1:]}, '1': {'emote': None, 'why': '真顔'}})
         self.assertIn('EMOTE_REVIEW 7-9/9', second)
-        self.assertEqual([t.get('emote') for t in self.saved()][:2], ['驚き', None])
-        self.assertIn('EMOTE_REVIEW OK', self.command({str(n): {'emote': '笑'} for n in (8, 9, 10)}))
-        self.assertEqual([t.get('emote') for t in self.saved()], [None, None, *['難色']*5, *['笑']*4])
+        self.assertEqual([t.get('emote') for t in self.saved()][:2], [['驚き'], None])
+        self.assertIn('EMOTE_REVIEW OK', self.command({str(n): {'emote': ['笑']} for n in (8, 9, 10)}))
+        self.assertEqual([t.get('emote') for t in self.saved()], [None, None, *[['笑', '難色']]*5, *[['笑']]*4])
         self.assertTrue(json.loads((self.root/'output/metadata.json').read_text())['reactions_reviewed'])
         self.assertFalse((self.root/'work/emote').exists())
 
     def test_images_are_used_only_where_they_decide(self):
-        self.hits[2].update(emote='笑', strength='明瞭')
-        self.hits[3].update(emote='思案')
-        self.hits[4].update(emote='思案', cue='思案: 低く伸びる／笑: 弾む')
+        self.hits[2]['signs'] = [sign(), sign('笑', '明瞭')]
+        self.hits[3]['signs'] = [sign('思案')]
+        self.hits[4]['signs'] = [sign('思案'), sign('笑')]
         self.hits = self.hits[2:5]
         text = self.command()
         self.assertIn('EMOTE_REVIEW 1-1/2 画像なし', text)
         self.assertNotIn('左から時刻順', text)
         line = json.loads(text.splitlines()[1].split(' ', 1)[1])['line']
-        image = self.command({str(line): {'emote': '思案'}})
+        image = self.command({str(line): {'emote': ['思案']}})
         self.assertIn('page-000.png', image)
-        self.command({str(line+1): {'emote': '驚き'}})
-        self.assertEqual([t.get('emote') for t in self.saved()[line-2:line+1]], ['笑', '思案', '驚き'])
+        self.command({str(line+1): {'emote': ['思案', '笑']}})
+        self.assertEqual([t.get('emote') for t in self.saved()[line-2:line+1]], [['笑'], ['思案'], ['思案', '笑']])
+
+    def test_a_written_reaction_is_kept_beside_what_is_judged(self):
+        self.turns[2]['text'] = '例文（笑）の続き。'
+        write_draft(self.root/'output', self.turns)
+        self.hits = [dict(self.hits[1], signs=[sign()])]
+        self.assertIn('EMOTE_REVIEW OK', self.command())
+        self.hits = [dict(self.hits[0], signs=[sign(), sign('難色')])]
+        self.command()
+        self.command({'3': {'emote': ['難色']}})
+        self.assertEqual(self.saved()[2]['emote'], ['笑', '難色'])
 
     def test_changed_transcript_stops_the_review(self):
         self.command()
         write_draft(self.root/'output', self.turns[3:])
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            self.command({'1': {'emote': '笑'}})
+            self.command({'1': {'emote': ['笑']}})
 
     def test_without_video_only_clear_voices_are_kept(self):
         for hit in self.hits[1::2]:
-            hit['strength'] = '明瞭'
+            hit['signs'] = [sign('驚き', '明瞭'), sign('難色'), sign('笑', '明瞭')]
         with patch.object(emote_review, 'has_video', return_value=False):
             self.assertIn('EMOTE_REVIEW OK', self.command())
         self.assertEqual([t.get('emote') for t in self.saved()],
-                         [None, None, '笑', None, '笑', None, '笑', None, '笑', None, '笑'])
+                         [None, None, *[['驚き', '笑'], None]*4, ['笑']])
 
 
 if __name__ == '__main__':

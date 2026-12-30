@@ -17,9 +17,23 @@ def isolated(turn):
     return turn['text'].strip() in REACTIONS and 'segment' not in turn
 
 
+def written(text):
+    """本文に書かれた反応の表記を、出てくる順の値にする。"""
+    found = sorted((text.index(label), label.strip('（）')) for label in REACTIONS if label in text)
+    return [emote for _, emote in found]
+
+
+def valid(turn):
+    """emote は、重複のない値を1つ以上持つ配列。表記だけの行では表記と同じ1つにする。"""
+    emotes = turn['emote']
+    return (isinstance(emotes, list) and bool(emotes) and all(isinstance(e, str) and e in EMOTES for e in emotes)
+            and len(set(emotes)) == len(emotes)
+            and (turn['text'].strip() not in REACTIONS or emotes == written(turn['text'])))
+
+
 def mark_emotes(turns):
     """本文に反応の表記がある行に emote を付ける。表記だけの行では表記に合わせる。"""
     for turn in turns:
-        emote = next((label.strip('（）') for label in REACTIONS if label in turn['text']), None)
-        if emote and ('emote' not in turn or turn['text'].strip() in REACTIONS):
-            turn['emote'] = emote
+        emotes = written(turn['text'])
+        if emotes and ('emote' not in turn or turn['text'].strip() in REACTIONS):
+            turn['emote'] = emotes
