@@ -74,12 +74,14 @@ class EmoteListenTest(unittest.TestCase):
         self.listen()
         self.assertEqual(len(self.asked), 3)
 
-    def test_unknown_or_repeated_lines_are_refused(self):
-        hit = dict(id=1, emote='笑', strength='明瞭', cue='笑い息')
+    def test_two_signs_in_one_utterance_are_both_kept(self):
+        hit = dict(id=1, emote='笑', strength='候補', cue='笑い息')
         self.assertEqual(validate({'hits': [hit]}, [1]), [hit])
-        for hits in ([dict(hit, id=2)], [hit, hit], [dict(hit, emote='喜び')], [dict(hit, cue=' ')]):
+        both = validate({'hits': [hit, dict(hit, emote='驚き', strength='明瞭', cue='跳ねる声'), dict(hit, id=9)]}, [1])
+        self.assertEqual(both, [dict(id=1, emote='驚き', strength='明瞭', cue='驚き: 跳ねる声／笑: 笑い息')])
+        for wrong in (dict(hit, emote='喜び'), dict(hit, cue=' ')):
             with self.assertRaises(ValueError):
-                validate({'hits': hits}, [1])
+                validate({'hits': [wrong]}, [1])
 
 
 if __name__ == '__main__':

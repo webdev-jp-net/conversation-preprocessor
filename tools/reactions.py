@@ -1,7 +1,15 @@
 """反応の種類と、本文にある反応の表記の扱い。"""
 
-EMOTES = ('笑', '爆笑', '驚き', '難色')
-REACTIONS = tuple(f'（{emote}）' for emote in EMOTES)
+# 顔も声も確かめられない読み手に、この一語とセリフだけで伝わる意味にする。
+EMOTES = {
+    '笑': '声や顔が笑っている',
+    '爆笑': '声だけでなく、見た目でも分かるほど大きく笑っている',
+    '驚き': '思いがけないことに反応している',
+    '難色': '話や案に、気が進まない、賛成しかねる',
+    '思案': '考えを巡らせている',
+}
+# 本文に書く表記。思案は emote だけで表す。
+REACTIONS = tuple(f'（{emote}）' for emote in EMOTES if emote != '思案')
 
 
 def isolated(turn):
@@ -12,6 +20,6 @@ def isolated(turn):
 def mark_emotes(turns):
     """本文に反応の表記がある行に emote を付ける。表記だけの行では表記に合わせる。"""
     for turn in turns:
-        emote = next((e for e in EMOTES if f'（{e}）' in turn['text']), None)
+        emote = next((label.strip('（）') for label in REACTIONS if label in turn['text']), None)
         if emote and ('emote' not in turn or turn['text'].strip() in REACTIONS):
             turn['emote'] = emote

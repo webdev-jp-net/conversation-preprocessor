@@ -15,7 +15,7 @@ from transcribe import exit_on_signal, save
 SPAN = 65
 MARGIN = .35
 STRENGTHS = ('明瞭', '候補')
-INSTRUCTION = '''会議の音声を順に聞き、声に笑・爆笑・驚き・難色が表れた発言を広めに拾う。
+INSTRUCTION = '''会議の音声を順に聞き、声に笑・爆笑・驚き・難色・思案が表れた発言を広めに拾う。
 - 声だけで判断する。言葉の意味、普通の相槌、間では決めない
 - 話しながらの笑いも拾う。弱いものは「候補」にする
 - cue に、どの声で判断したかを短く書く
@@ -43,13 +43,19 @@ def groups(turns):
 
 
 def validate(value, lines):
-    hits = value['hits']
-    ids = [hit['id'] for hit in hits]
-    if len(set(ids)) != len(ids) or not set(ids) <= set(lines):
-        raise ValueError('渡した発言のIDを1回ずつ指定してください')
-    if any(hit['emote'] not in EMOTES or hit['strength'] not in STRENGTHS or not hit['cue'].strip() for hit in hits):
-        raise ValueError('候補の項目が不正です')
-    return hits
+    """1つの発言に複数の様子が挙がったら、はっきりした方を先にして1件にまとめる。"""
+    found: dict[int, list[dict]] = {}
+    for hit in value['hits']:
+        if hit['emote'] not in EMOTES or hit['strength'] not in STRENGTHS or not hit['cue'].strip():
+            raise ValueError('候補の項目が不正です')
+        if hit['id'] in lines:  # 渡していないIDは、どの発言か分からないので使わない
+            found.setdefault(hit['id'], []).append(hit)
+    result = []
+    for hits in found.values():
+        hits.sort(key=lambda hit: STRENGTHS.index(hit['strength']))
+        cue = hits[0]['cue'].strip() if len(hits) == 1 else '／'.join(f"{hit['emote']}: {hit['cue'].strip()}" for hit in hits)
+        result.append(dict(hits[0], cue=cue))
+    return result
 
 
 def hear(base, turns, lines, duration):

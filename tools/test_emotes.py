@@ -14,7 +14,7 @@ class EmotesTest(unittest.TestCase):
     def test_emote_is_optional_and_limited_to_known_values(self):
         before = self.issues()
         self.assertNotIn('emoteの値不正', before)
-        for emote in ('笑', '爆笑', '驚き', '難色'):
+        for emote in ('笑', '爆笑', '驚き', '難色', '思案'):
             self.turns[0]['emote'] = emote
             self.write()
             self.assertEqual(self.issues(), before)
@@ -35,9 +35,9 @@ class EmotesTest(unittest.TestCase):
 
     def test_written_reactions_are_marked_and_heard_ones_are_kept(self):
         turns = [dict(text='（爆笑）'), dict(text='例文の前半（笑）例文の後半。', segment=1),
-                 dict(text='いいですね。', segment=2), dict(text='え、（笑）', segment=3, emote='驚き')]
+                 dict(text='いいですね。', segment=2), dict(text='え、（笑）', segment=3, emote='驚き'), dict(text='（思案）', segment=4)]
         mark_emotes(turns)
-        self.assertEqual([t.get('emote') for t in turns], ['爆笑', '笑', None, '驚き'])
+        self.assertEqual([t.get('emote') for t in turns], ['爆笑', '笑', None, '驚き', None])
         self.assertNotIn('emote', turns[2])
 
 
