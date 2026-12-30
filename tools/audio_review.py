@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from evidence import totals
 from local_quality_review import revise_output
 from quality import PENDING_READ, UNKNOWN_SOUND, needs_check, open_notes, rows
 from speakers import recording_tracks, surroundings, voice_owners
@@ -17,6 +18,16 @@ def remaining(base, turns):
     return [dict(line=number, start=turn['start'], end=turn['end'], speaker=turn['speaker'], text=turn['text'],
                  flags=turn.get('flags', []), notes=open_notes(turn), **surroundings(turns, number, spans, owners))
             for number, turn in waiting]
+
+
+def cost(base):
+    """Say in one line how much of the original sound was needed, and list what was heard on request."""
+    t = totals(base)
+    line = (f"AUDIO_REVIEW 原音 {t['places']}か所 Astra {t['calls']}回"
+            f"（形式不正の再試行 {t['retries']}回、応答を失った分 {t['lost']}回） 台帳から {t['reused']}回"
+            f" / 読みの一致 {t['match']}/{t['match']+t['again']} / 聞かずに確定 {t['context']}行"
+            f" / 話者の聞き分け {t['voices']}回 / 依頼による聞き取り {len(t['requests'])}件")
+    return '\n'.join([line, *(f'AUDIO_REVIEW 依頼: {request}' for request in t['requests'])])
 
 
 def review(recording):
@@ -40,6 +51,7 @@ def review(recording):
 
     code = revise_output(recording, finish)
     if not code:
+        print(cost(base))
         print('AUDIO_REVIEW OK', recording/'output/transcript.md', flush=True)
     return code
 

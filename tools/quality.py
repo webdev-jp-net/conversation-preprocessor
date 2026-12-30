@@ -35,6 +35,12 @@ def validate_notes(notes):
             raise ValueError('申し送りには観点・確認内容と、必要に応じて該当語句を指定してください')
 
 
+def refuse_claims(notes, old):
+    """Only the program may say that something was checked against the original sound."""
+    if any(note['detail'].startswith(HEARD) and note not in old for note in notes):
+        raise ValueError(f'「{HEARD}」はプログラムが付ける印です。申し送りには書けません')
+
+
 def review_notes(draft):
     """Require a decision for every remaining note against the current transcript."""
     turns = rows(draft/'transcript.jsonl')
@@ -55,6 +61,7 @@ def review_notes(draft):
                         or reply['line'] != number):
                     raise ValueError('表示された行番号と確認後の申し送り一覧を指定してください')
                 validate_notes(reply['notes'])
+                refuse_claims(reply['notes'], turn['notes'])
                 updates[number] = reply['notes']
                 break
             except ValueError as exc:

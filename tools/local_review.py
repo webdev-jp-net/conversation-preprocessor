@@ -4,7 +4,7 @@ import os
 import shutil
 from review_pages import pages
 
-from quality import UNKNOWN_SOUND, continues, previous_speech, rows, write_draft, validate_summary, validate_notes
+from quality import UNKNOWN_SOUND, continues, previous_speech, rows, write_draft, refuse_claims, validate_summary, validate_notes
 from transcribe import norm, spoken
 from supplement import compare
 import local_reader
@@ -57,6 +57,7 @@ def update(turns, reply, end, phase):
             raise ValueError('表示済みの元の行番号を指定してください')
         validate_notes(value)
         i = int(key)-1
+        refuse_claims(value, turns[i].get('notes', []))
         t = proposed.setdefault(i, turns[i].copy())
         if value:
             t['notes'] = value

@@ -34,17 +34,34 @@ def playback(base: Path, intervals, slow=False):
     return buf.getvalue()
 
 
-if __name__=='__main__':
+def main():
     import argparse
     import base64
+    from evidence import last, record
+    from quality import rows
     parser=argparse.ArgumentParser()
     parser.add_argument('base',type=Path)
     parser.add_argument('intervals',type=float,nargs='+',help='開始秒と終了秒の組')
+    parser.add_argument('--line',type=int,required=True,help='話者を確かめる行番号。1行につき1回だけ聞ける')
+    parser.add_argument('--again',action='store_true',help='前回の返答を受け取れなかったときだけ付ける。完了時に回数を表示する')
     parser.add_argument('--slow',action='store_true')
     args=parser.parse_args()
     if len(args.intervals)%2:
         parser.error('開始秒、終了秒を組にしてください')
+    recording=next((p for p in args.base.resolve().parents if (p/'output/transcript.jsonl').is_file()),None)
+    turns=rows(recording/'output/transcript.jsonl') if recording else []
+    if not 1<=args.line<=len(turns):
+        parser.error('行番号が文字起こしの範囲外です')
+    turn=turns[args.line-1]
+    if last(args.base,'voice',turn['start'],turn['end']) and not args.again:
+        parser.error(f'{args.line}行目の声は聞き終えています。その返答で決めてください')
     ranges=list(zip(args.intervals[::2],args.intervals[1::2]))
     if args.slow:
         ranges=union(ranges,join=AUDIO_JOIN)
-    print(base64.b64encode(playback(args.base,ranges,args.slow)).decode())
+    sound=playback(args.base,ranges,args.slow)
+    record(args.base,'voice',turn['start'],turn['end'])
+    print(base64.b64encode(sound).decode())
+
+
+if __name__=='__main__':
+    main()

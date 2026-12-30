@@ -8,7 +8,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from local_review import show, update
-from quality import gate, install_release, previous_speech, review_notes, rows, validate_notes, write_draft
+from quality import gate, install_release, previous_speech, refuse_claims, review_notes, rows, validate_notes, write_draft
 from review_pages import pages
 from series_dictionary import read_dictionary
 
@@ -281,8 +281,9 @@ def decide_candidates(turns, findings, rejected=None):
                 notes = reply.get('notes', {})
                 if not isinstance(notes, dict) or not notes.keys() <= {str(n) for n in item['lines']}:
                     raise ValueError('申し送りは対象行ごとに指定してください')
-                for entries in notes.values():
+                for line, entries in notes.items():
                     validate_notes(entries)
+                    refuse_claims(entries, proposed[int(line)-1].get('notes', []))
                 if reply['adopt']:
                     proposed = apply_candidate(proposed, item, item['candidate'])
                     rejected.pop(key, None)

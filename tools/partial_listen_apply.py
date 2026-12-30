@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from evidence import check_parts
+from evidence import check_parts, settle_speaker
 from local_quality_review import revise_output
 from quality import UNKNOWN_SOUND, needs_check, rows, validate_notes, write_draft
 from speakers import prune_anchors
@@ -92,6 +92,8 @@ def apply(recording, line, parts):
         changed = replace(turns, line, parts)
         check_parts(base, turns, line, parts)
         turns = changed
+        for turn in turns[line-1:line-1+len(parts)]:
+            settle_speaker(turn)
         write_draft(stage, turns)
         anchors = json.loads((stage/'speakers.json').read_text())
         for part in parts:

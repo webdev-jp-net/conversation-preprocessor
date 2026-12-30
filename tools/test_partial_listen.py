@@ -1,5 +1,6 @@
 """Checks for the single-interval Astra hearing, without starting Codex."""
 import base64
+import io
 import json
 import tempfile
 import unittest
@@ -7,6 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import partial_listen
+from evidence import entries, record, totals
+from local_quality_review import recording_lock
+
+
+def said(text, sound='言葉', whole=''):
+    return dict(whole=whole or text, text=text, sound=sound)
 
 
 class FakeServer:
@@ -27,9 +34,12 @@ class FakeServer:
     def send(self, message):
         pass
 
-    def complete_turn(self, thread, wav):
-        self.calls.append(('turn', wav))
-        return partial_listen.validate_result(self.answers.pop(0))
+    def complete_turn(self, thread, wav, instruction):
+        self.calls.append(('turn', instruction))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return partial_listen.validate_result(answer)
 
     def close(self):
         pass
@@ -55,40 +65,61 @@ class PartialListenTest(unittest.TestCase):
             return b'RIFF'
 
         with patch.object(partial_listen, 'AppServer', FakeServer), patch.object(partial_listen, 'playback', playback):
-            return partial_listen.listen(self.recording, start, end), heard
+            return partial_listen.hear(self.recording/'initial', start, end), heard
 
-    def test_returns_the_heard_sound_for_the_interval(self):
-        result, heard = self.review([{'text': 'カタン', 'sound': '言葉', 'start_cut': False, 'end_cut': False}])
-        self.assertEqual(result, {'text': 'カタン', 'sound': '言葉', 'start': 10.0, 'end': 12.0})
-        self.assertEqual(heard, [(10.0, 12.0)])
+    def ledger(self, *kinds):
+        return entries(self.recording/'initial', *kinds)
 
-    def test_hearing_leaves_a_record_with_the_kind_of_sound(self):
-        self.review([{'text': 'カタン', 'sound': '物音', 'start_cut': False, 'end_cut': False}])
-        entry = json.loads((self.recording/'initial/checked.jsonl').read_text())
-        self.assertEqual(entry, dict(kind='heard', start=10.0, end=12.0, sound='物音'))
-        with self.assertRaises(ValueError):
-            partial_listen.validate_result({'text': 'はい', 'sound': '不明', 'start_cut': False, 'end_cut': False})
+    def test_the_words_around_are_played_but_only_the_interval_is_answered(self):
+        result, heard = self.review([said('コトン', whole='どうも。コトン。では')])
+        self.assertEqual(result, dict(whole='どうも。コトン。では', text='コトン', sound='言葉', start=10., end=12.))
+        self.assertEqual(heard, [(5., 17.)])
+        self.assertIn('5.00秒から7.00秒の対象部分', dict(FakeServer.calls)['turn'])
+        self.assertEqual(self.review([said('はい')], start=0, end=2)[1], [(0, 7)])
 
-    def test_widens_only_the_cut_side(self):
-        result, heard = self.review([
-            {'text': 'うん', 'sound': '言葉', 'start_cut': True, 'end_cut': False},
-            {'text': 'はい、どうぞ', 'sound': '言葉', 'start_cut': False, 'end_cut': False},
-        ])
-        self.assertEqual(result, {'text': 'はい、どうぞ', 'sound': '言葉', 'start': 9.0, 'end': 12.0})
-        self.assertEqual(heard, [(10.0, 12.0), (9.0, 12.0)])
+    def test_the_same_interval_is_never_heard_twice(self):
+        first, _ = self.review([said('はい')])
+        again, heard = self.review([])
+        self.assertEqual((again, heard), (first, []))
+        for start, end in ((10., 11.9), (9.5, 12.), (12., 13.)):
+            _, heard = self.review([said('別の音', sound='物音')], start, end)
+            self.assertEqual(len(heard), 1)
+        self.assertEqual(totals(self.recording/'initial'), dict(places=4, calls=4, retries=0, lost=0, reused=1, context=0,
+                                                                match=0, again=0, voices=0, requests=[]))
 
-    def test_continuous_speech_returns_the_requested_interval(self):
-        cut = [{'text': f'返答{n}', 'sound': '言葉', 'start_cut': True, 'end_cut': True} for n in range(4)]
-        result, heard = self.review(cut)
-        self.assertEqual(result, {'text': '返答0', 'sound': '言葉', 'start': 10.0, 'end': 12.0})
-        self.assertEqual(len(heard), 4)
+    def test_an_entry_without_words_does_not_count_as_heard(self):
+        record(self.recording/'initial', 'heard', 10., 12., sound='言葉')
+        self.assertEqual(len(self.review([said('はい')])[1]), 1)
 
-    def test_cut_at_the_edge_of_the_recording_is_returned(self):
-        result, _ = self.review([{'text': 'はい', 'sound': '言葉', 'start_cut': True, 'end_cut': False}], start=0, end=2)
-        self.assertEqual(result, {'text': 'はい', 'sound': '言葉', 'start': 0, 'end': 2})
+    def test_only_a_lost_or_malformed_reply_is_asked_for_again(self):
+        with self.assertRaises(RuntimeError):
+            self.review([RuntimeError('接続が切れました')])
+        self.assertEqual(self.ledger('heard'), [])
+        self.review([said('不明'), said('はい')])
+        counts = totals(self.recording/'initial')
+        self.assertEqual((counts['places'], counts['calls'], counts['retries'], counts['lost']), (1, 3, 1, 1))
+
+    def test_a_single_hearing_needs_a_request_and_a_free_recording(self):
+        command = ['partial_listen.py', str(self.recording), '10', '12']
+        def run(*more):
+            shown = io.StringIO()
+            with patch('sys.argv', [*command, *more]), patch('sys.stderr', shown), patch('sys.stdout', shown), \
+                    patch.object(partial_listen, 'AppServer', FakeServer), patch.object(partial_listen, 'playback', return_value=b''):
+                FakeServer.answers = [said('はい')]
+                try:
+                    partial_listen.main()
+                except SystemExit:
+                    pass
+            return shown.getvalue()
+        self.assertIn('partial_listen_all.py', run())
+        with recording_lock(self.recording.resolve()):
+            self.assertIn('実行中です', run('--request', '10秒の音を教えて'))
+        self.assertEqual(self.ledger('asked'), [])
+        self.assertIn('はい', run('--request', '10秒の音を教えて'))
+        self.assertEqual(totals(self.recording/'initial')['requests'], ['10秒の音を教えて'])
 
     def test_thread_inherits_no_instructions_or_tools(self):
-        self.review([{'text': '無音', 'sound': '言葉', 'start_cut': False, 'end_cut': False}])
+        self.review([said('無音')])
         params = dict(FakeServer.calls)['thread/start']
         self.assertEqual(params['model'], 'gpt-6.3-astra')
         self.assertTrue(params['ephemeral'] and params['isolatedDynamicTools'])
@@ -99,7 +130,7 @@ class PartialListenTest(unittest.TestCase):
     def test_rejects_an_evasive_answer(self):
         for text in ('判別不明', '聞き取れない。', '［不明］', ' '):
             with self.assertRaises(ValueError):
-                partial_listen.validate_result({'text': text, 'sound': '言葉', 'start_cut': False, 'end_cut': False})
+                partial_listen.validate_result(said(text))
 
     def test_rejects_an_interval_outside_the_recording(self):
         with self.assertRaises(ValueError):
@@ -109,7 +140,7 @@ class PartialListenTest(unittest.TestCase):
         server = partial_listen.AppServer.__new__(partial_listen.AppServer)
         server.pending = [
             {'method': 'item/agentMessage/delta', 'params': {'threadId': 't', 'delta': json.dumps(
-                {'text': 'コトン', 'sound': '言葉', 'start_cut': False, 'end_cut': False}, ensure_ascii=False)}},
+                said('コトン'), ensure_ascii=False)}},
             {'method': 'turn/completed', 'params': {'threadId': 't', 'turn': {'status': 'completed'}}},
         ]
         sent = {}

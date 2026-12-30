@@ -132,13 +132,13 @@ class QualityTest(unittest.TestCase):
         more = dict(self.turns[0], start=5.85, end=5.9, text='はい。')
         with patch.object(partial_listen_all, 'fill', return_value=([*self.turns, more], [])), \
                 patch.object(partial_listen_all, 'mark_gaps', return_value=([], [1])):
-            partial_listen_all.edit(output, self.base, [])
+            partial_listen_all.edit(output, self.base, [], [], self.base/'dictionary.tsv')
         self.assertTrue(json.loads((output/'metadata.json').read_text())['read_through_pending'])
         with self.assertRaisesRegex(ValueError, '通読が済んでいません'):
             review(self.base.parent)
         with patch.object(partial_listen_all, 'mark_gaps', return_value=([], [])):
             with self.assertRaisesRegex(ValueError, '通読が済んでいません'):
-                partial_listen_all.edit(output, self.base, [])
+                partial_listen_all.edit(output, self.base, [], [], self.base/'dictionary.tsv')
 
     def test_failed_exchange_preserves_output(self):
         from quality import install_release

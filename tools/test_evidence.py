@@ -60,10 +60,34 @@ class EvidenceTest(unittest.TestCase):
 
     def test_giving_up_on_a_speaker_needs_a_look(self):
         self.did('heard', 5, sound='言葉')
-        part = turn(8., notes=[note('話者', '原音確認済み。画面と声では決まらない')])
+        part = turn(8.)
         self.refused('画面を見てください', 5, part)
         self.did('seen', 5)
         self.check(5, part)
+        evidence.settle_speaker(part)
+        self.assertEqual(part['notes'], [note('話者', '原音確認済み。画面と声では決まらない')])
+
+    def test_only_the_program_may_say_it_was_checked(self):
+        self.did('heard', 5, sound='言葉')
+        self.did('seen', 5)
+        self.refused('プログラムが付ける印', 5, turn(8., notes=[note('話者', '原音確認済み。画面と声では決まらない')]))
+
+    def test_ones_own_voice_cannot_be_given_to_another(self):
+        spans, owners = [(0., 2., 'a'), (1.8, 3., 'b'), (3., 3.3, 'a')], {'a': '甲', 'b': '乙'}
+        line = dict(start=0., end=4.)
+        self.assertEqual(evidence.solo_voices(line, spans, owners), [(0., 1.8, '甲'), (2., 3., '乙')])
+        both = [dict(start=0., end=1.9, speaker='甲'), dict(start=1.9, end=4., speaker='乙')]
+        evidence.check_voices(self.base, line, both, spans, owners)
+        with self.assertRaisesRegex(ValueError, '乙だけの声'):
+            evidence.check_voices(self.base, line, [dict(start=0., end=4., speaker='甲')], spans, owners)
+
+    def test_a_line_shorter_than_a_syllable_still_has_a_voice(self):
+        self.assertEqual(evidence.sole_voice(dict(start=.5, end=.53), SPANS, {'speaker_0': '甲'}), '甲')
+
+    def test_words_unlike_the_sound_are_told_apart(self):
+        self.assertFalse(evidence.unlike('はい、どうぞ。（笑）', 'はいどうぞ'))
+        self.assertFalse(evidence.unlike('（笑）', 'ははは'))
+        self.assertTrue(evidence.unlike('検査の話', 'てんさ'))
 
     def test_a_known_voice_cannot_be_left_blank_and_needs_nothing_more(self):
         self.turns[1].update(speaker='', flags=['話者照合待ち'])
@@ -72,12 +96,9 @@ class EvidenceTest(unittest.TestCase):
         self.refused('甲と分かっています', 2, turn(2.))
         self.check(2, turn(2., '甲'))
 
-    def test_a_doubt_cannot_be_closed_without_hearing(self):
+    def test_a_doubted_wording_goes_through_the_reading(self):
         self.turns[0]['notes'] = [note('本文・辞書')]
-        self.refused('聞いた記録がありません', 1, turn(0., '甲', notes=[]))
-        self.refused('聞いた記録がありません', 1, turn(0., '甲', notes=[note('本文・辞書', '原音確認済み。以後は文脈で判断する')]))
-        self.did('heard', 1, sound='言葉')
-        self.check(1, turn(0., '甲', notes=[]))
+        self.refused('partial_listen_all.py', 1, turn(0., '甲', notes=[]))
 
 
 if __name__ == '__main__':
