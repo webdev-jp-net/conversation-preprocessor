@@ -83,6 +83,10 @@ class EmoteReviewTest(unittest.TestCase):
         self.assertEqual([t.get('emote') for t in self.saved()][:2], [['驚き'], None])
         self.assertIn('EMOTE_REVIEW OK', self.command({str(n): {'emote': ['笑']} for n in (8, 9, 10)}))
         self.assertEqual([t.get('emote') for t in self.saved()], [None, None, *[['笑', '難色']]*5, *[['笑']]*4])
+        self.hits = self.hits[1:2]  # 聞き直しで挙がらなかった発言の値は残り、見て外した値だけが消える
+        self.command()
+        self.command({'3': {'emote': None, 'why': '真顔'}})
+        self.assertEqual([t.get('emote') for t in self.saved()], [None, None, None, *[['笑', '難色']]*4, *[['笑']]*4])
         self.assertTrue(json.loads((self.root/'output/metadata.json').read_text())['reactions_reviewed'])
         self.assertFalse((self.root/'work/emote').exists())
 
@@ -109,6 +113,25 @@ class EmoteReviewTest(unittest.TestCase):
         self.command()
         self.command({'3': {'emote': ['難色']}})
         self.assertEqual(self.saved()[2]['emote'], ['笑', '難色'])
+
+    def test_restore_returns_only_the_named_values(self):
+        saved = self.root/'saved'
+        saved.mkdir()
+        kept = [dict(t, emote=['驚き', '難色']) if n in (3, 4) else t for n, t in enumerate(self.turns, 1)]
+        write_draft(saved, kept)
+
+        def run(*lines):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                    patch('sys.argv', ['x', str(self.root), '--restore', str(saved), '--lines', *map(str, lines)]):
+                return main()
+        for wrong in ((1,), (5,), (99,), ()):  # 値がすでにある、控えに値がない、行がない、行を指定しない
+            with self.assertRaises(SystemExit):
+                run(*wrong)
+        self.assertEqual(run(3), 0)
+        self.assertEqual([t.get('emote') for t in self.saved()][2:4], [['驚き', '難色'], None])
+        write_draft(saved, [dict(t, text='別の文。') for t in kept])
+        with self.assertRaises(SystemExit):
+            run(4)
 
     def test_changed_transcript_stops_the_review(self):
         self.command()

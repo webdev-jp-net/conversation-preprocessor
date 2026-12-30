@@ -172,16 +172,16 @@ def accept(state, reply):
 
 
 def finish(recording, state):
-    """決めた値を書き込む。前の判定で付いた値は、本文に表記がある行を除いて置き換える。"""
+    """決めた値を書き込む。聞くたびに拾う発言が変わるので、今回の候補にない発言の値は残す。"""
     def edit(stage, base):
         turns = rows(stage/'transcript.jsonl')
-        for turn in turns:
+        by_start = {(turn['start'], turn['speaker']): turn for turn in turns}
+        judged = [by_start[item['start'], item['speaker']] for item in state['voices']+state['items']]
+        for turn in judged:
             turn.pop('emote', None)
         mark_emotes(turns)
-        by_start = {(turn['start'], turn['speaker']): turn for turn in turns}
         answers = state['settled'] | state['decided']
-        for item in state['voices']+state['items']:
-            turn = by_start[item['start'], item['speaker']]
+        for item, turn in zip(state['voices']+state['items'], judged):
             emotes = answers[str(item['line'])]['emote'] or []
             if emotes:
                 turn['emote'] = [e for e in turn.get('emote', []) if e not in emotes]+emotes
@@ -200,17 +200,46 @@ def finish(recording, state):
     return code
 
 
+def restore(recording, saved, lines):
+    """指定した発言の emote を、控えの値に戻す。発言が控えと同じで、今は値がないものに限る。"""
+    before = rows(saved/'transcript.jsonl')
+
+    def edit(stage, base):
+        turns = rows(stage/'transcript.jsonl')
+        for n in lines:
+            if not 1 <= n <= min(len(turns), len(before)):
+                raise ValueError(f'{n}行目はありません')
+            old, turn = before[n-1], turns[n-1]
+            if any(old[key] != turn[key] for key in ('start', 'end', 'speaker', 'text')):
+                raise ValueError(f'{n}行目の発言が控えと違います')
+            if 'emote' in turn or 'emote' not in old:
+                raise ValueError(f'{n}行目は、すでに値があるか、控えに値がありません')
+            turn['emote'] = old['emote']
+        write_draft(stage, turns)
+    checked = io.StringIO()
+    with redirect_stdout(checked):
+        code = revise_output(recording, edit)
+    print(checked.getvalue() if code else f'EMOTE_REVIEW OK {len(lines)}件を控えから戻しました', flush=True)
+    return code
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
     parser.add_argument('--answer', metavar='JSON', help='直前に表示された画像への答え。付けなければ最初から始める')
+    parser.add_argument('--restore', type=Path, metavar='控え', help='控えた output から emote を戻す。--lines で発言を指定する')
+    parser.add_argument('--lines', type=int, nargs='+', default=[], help='控えから戻す発言の行番号')
     args = parser.parse_args()
+    if bool(args.restore) != bool(args.lines) or args.restore and args.answer is not None:
+        parser.error('--restore と --lines は一緒に、--answer を付けずに指定してください')
     exit_on_signal()
     recording = args.recording.resolve()
     work = recording/'work/emote'
     folder, progress = work/'images', work/'review.json'
     command = f'python3 tools/emote_review.py {shlex.quote(str(args.recording))}'
     try:
+        if args.restore:
+            return restore(recording, args.restore.resolve(), args.lines)
         if args.answer is None:
             progress.unlink(missing_ok=True)
             state = begin(recording, folder)
