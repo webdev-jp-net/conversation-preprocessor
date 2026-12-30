@@ -103,14 +103,14 @@ class AppServer:
                 return message['result']
             self.pending.append(message)
 
-    def complete_turn(self, thread, wav):
+    def complete_turn(self, thread, wav, instruction=INSTRUCTION, schema=OUTPUT_SCHEMA, validate=validate_result):
         self.call('turn/start', {
             'threadId': thread,
             'input': [
-                {'type': 'text', 'text': INSTRUCTION},
+                {'type': 'text', 'text': instruction},
                 {'type': 'audio', 'url': 'data:audio/wav;base64,' + base64.b64encode(wav).decode()},
             ],
-            'outputSchema': OUTPUT_SCHEMA,
+            'outputSchema': schema,
         })
         chunks = []
         while True:
@@ -125,7 +125,7 @@ class AppServer:
                 turn = params['turn']
                 if turn.get('status') != 'completed':
                     raise RuntimeError(f"音声確認が完了しませんでした: {turn.get('error')}")
-                return validate_result(json.loads(''.join(chunks)))
+                return validate(json.loads(''.join(chunks)))
 
     def close(self):
         self.process.terminate()
@@ -134,6 +134,24 @@ class AppServer:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+
+
+def start_thread(server) -> str:
+    """Start a throwaway Astra thread that inherits no instructions or tools."""
+    server.call('initialize', {
+        'clientInfo': {'name': 'partial-listen', 'version': '1'},
+        'capabilities': {'experimentalApi': True},
+    })
+    server.send({'method': 'initialized', 'params': {}})
+    account = server.call('account/read', {'refreshToken': False}).get('account') or {}
+    if account.get('type') != 'chatgpt':
+        raise RuntimeError('既存のChatGPT認証を確認できません')
+    return server.call('thread/start', {
+        'model': MODEL, 'ephemeral': True, 'isolatedDynamicTools': True,
+        'dynamicTools': [], 'environments': [],
+        'baseInstructions': BASE_INSTRUCTIONS,
+        'developerInstructions': DEVELOPER_INSTRUCTIONS,
+    })['thread']['id']
 
 
 def listen(recording: Path, start: float, end: float) -> dict:
@@ -156,20 +174,7 @@ def hear(base: Path, start: float, end: float) -> dict:
 
     server = AppServer()
     try:
-        server.call('initialize', {
-            'clientInfo': {'name': 'partial-listen', 'version': '1'},
-            'capabilities': {'experimentalApi': True},
-        })
-        server.send({'method': 'initialized', 'params': {}})
-        account = server.call('account/read', {'refreshToken': False}).get('account') or {}
-        if account.get('type') != 'chatgpt':
-            raise RuntimeError('既存のChatGPT認証を確認できません')
-        thread = server.call('thread/start', {
-            'model': MODEL, 'ephemeral': True, 'isolatedDynamicTools': True,
-            'dynamicTools': [], 'environments': [],
-            'baseInstructions': BASE_INSTRUCTIONS,
-            'developerInstructions': DEVELOPER_INSTRUCTIONS,
-        })['thread']['id']
+        thread = start_thread(server)
         first = None
         for _ in range(4):
             wav = playback(base, [(start, end)])

@@ -268,13 +268,13 @@ class LocalQualityReviewTest(unittest.TestCase):
     def test_joins_follow_a_reaction_reassigned_to_someone_else(self):
         def turn(start, text, **extra):
             return dict(start=start, end=start+1, speaker='甲', text=text, **extra)
-        for extra in ({'reaction':True}, {}):  # 目印のない反応の行も同じ扱い
+        for extra in ({}, {'segment':0}):  # 認識した区間に由来する反応の行も同じ扱い
             turns = [turn(0,'昨日は'), turn(.5,'（笑）',**extra), turn(1,'晴れ。',join_previous=True),
                      turn(2,'ご認識です。')]
             self.assertIn('昨日は（笑）晴れ。', render(turns)[0])
             update(turns, {'corrections':{'4':'誤認識です。'}}, 4, 'LOCAL_TEXT')
             self.assertTrue(turns[2].get('join_previous'))
-            if extra:
+            if not extra:
                 turns[1]['speaker'] = '乙'
             else:
                 update(turns, {'corrections':{},'lines':{'2':'乙'}}, 4, 'LOCAL_TEXT')

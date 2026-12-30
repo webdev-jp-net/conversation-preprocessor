@@ -11,7 +11,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from reactions import REACTIONS
+from reactions import EMOTES, REACTIONS, isolated, mark_emotes
 from transcribe import MODELS, cer, has_video, missing, norm, spoken, stamp, save
 
 
@@ -121,7 +121,7 @@ SHARE_TEXT = {'start': '［画面共有開始］', 'end': '［画面共有終了
 def previous_speech(turns, i):
     """i 番目の行がつながる相手の位置。反応は発言の途中に入るため飛ばす。前に発言がなければ直前の行。"""
     j = i-1
-    while j >= 0 and (turns[j].get('reaction') or turns[j]['text'].strip() in REACTIONS):
+    while j >= 0 and turns[j]['text'].strip() in REACTIONS:
         j -= 1
     return j if j >= 0 else i-1
 
@@ -293,7 +293,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         except ValueError:
             issues['申し送りの書式不正'].append(n)
         a,b = t['start'],t['end']
-        reaction = t.get('reaction') is True
+        reaction = isolated(t)
         share = t.get('share')
         simultaneous = (previous_speech is not None and t.get('overlap') is True
                         and previous_speech['start'] <= a < previous_speech['end']
@@ -303,16 +303,15 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 or (spoken(t) and a < last and not simultaneous)):
             issues['時刻逆転・重複・範囲外'].append(n)
         last_start = a
+        if 'emote' in t and (t['emote'] not in EMOTES or t['text'].strip() in REACTIONS and t['text'].strip() != f"（{t['emote']}）"):
+            issues['emoteの値不正'].append(n)
         if share:
             if (t['text'] != SHARE_TEXT.get(share) or not t.get('speaker', '').strip()
                     or (share == 'start') == sharing):
                 issues['画面共有の印の不正'].append(n)
             sharing = share == 'start'
             continue
-        if reaction:
-            if t['text'] not in REACTIONS:
-                issues['反応の表記不正'].append(n)
-        else:
+        if not reaction:
             last = max(last,b)
             previous_speech = t
             key = t.get('segment',t.get('id'))
@@ -469,6 +468,7 @@ def install_tree(stage: Path, dest: Path, kind: str) -> None:
 def write_draft(dest, turns):
     for turn in turns:
         validate_notes(turn.get('notes', []))
+    mark_emotes(turns)
     md,srt=render(turns)
     (dest/'transcript.jsonl').write_text(''.join(json.dumps(t,ensure_ascii=False)+'\n' for t in turns))
     (dest/'transcript.md').write_text(md)

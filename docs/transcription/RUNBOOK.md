@@ -156,17 +156,24 @@ python3 tools/quality.py "$base" --draft "$draft" --confirm-silence 12.3 12.6 --
 
 ## リアクション判定
 
-公開済みの映像付き文字起こしに対して実施する。本文に載っている笑い・爆笑・驚き・難色の時刻から確認用映像を作り、会話と照合する。照合する反応が本文になければ実施しない。
+既存の文字起こしに対して実施し、発言に[emote](OUTPUT_DESIGN.md#emote)を付ける。声から候補を広く拾い、候補の瞬間に話している人の画像と突き合わせて決める。
 
 ```sh
-python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --prepare
-python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --match found.json
-python3 tools/reaction_review.py recordings/シリーズID/YYYY-MM-DD_HHMM --apply decisions.json
+python3 tools/emote_review.py 録画の保存ディレクトリ
 ```
 
-1周目は `candidates.json` の全クリップを見て、笑い・驚きなど反応らしい動きを広く挙げる。各 ID を `{"id":1,"movements":[{"speaker":"氏名","start":61.0,"end":61.4,"text":"（笑）"}]}` の形式で配列にする。種類が判断できない動きは text を省き、動きがなければ movements を空配列にする。
+1. 全編の音声を約1分ずつ Astra に聞かせ、候補を拾う。Codex 以外のエージェントからも同じコマンドで実行できる。聞けなかった所があれば止まるので、同じコマンドで残りだけを聞く。
+2. 候補を6件ずつ1枚に並べた画像が `EMOTE_REVIEW` に続けて表示される。1段が1つの発言で、左から時刻順に並ぶ。画像を開き、映っている人の顔と、声の手がかり `cue` を突き合わせて、表示された行のすべてに答える。
 
-2周目は `movements.json` の scenes にある前後各1分の会話と、クリップの動きや必要な原音を突き合わせる。全番号に対して `{"id":1,"accepted":false}` または `{"id":1,"accepted":true,"text":"（爆笑）"}` を配列で返す。採用時は speaker、start、end も訂正できる。種類の表記は（笑）（爆笑）（驚き）（難色）を使う。本文に載っている反応は、見送りなら削除し、訂正があれば反映する。検査に通った本文・字幕・発話データを差し替える。
+コマンドは画像を1枚表示するたびに終わる。答えは同じコマンドに付けて実行する。
+
+```sh
+python3 tools/emote_review.py 録画の保存ディレクトリ --answer '{"12":{"emote":"笑"},"30":{"emote":null,"why":"考えているだけの顔"}}'
+```
+
+声の候補と違う値にしてもよい。どれでもないときだけ `null` にし、`why` に理由を書く。顔が見えないときや、別の人が映っているときは、声の手がかりで決める。本文に（笑）などの表記がある行は、すでに決まっているので表示されない。
+
+最後まで答えると、検査に通った文字起こしに `emote` を書き込み、リアクション判定済の印を付ける。途中の候補と画像はプログラムが消す。映像がない録画では、声で明瞭と判断したものだけを付ける。
 
 ## 画面共有判定
 

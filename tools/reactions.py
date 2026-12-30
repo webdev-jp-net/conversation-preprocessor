@@ -1,21 +1,17 @@
-"""Reaction labels and how confirmed reactions join the transcript."""
+"""反応の種類と、本文にある反応の表記の扱い。"""
 
-REACTIONS = ('（笑）', '（爆笑）', '（驚き）', '（難色）')
+EMOTES = ('笑', '爆笑', '驚き', '難色')
+REACTIONS = tuple(f'（{emote}）' for emote in EMOTES)
 
 
-def merge(turns, reactions, anchors):
-    """Keep isolated reactions even outside a detected speech interval."""
-    for item in reactions:
-        name = item['speaker']
-        matches = [t for t in turns if t['speaker'] == name and item['text'] in t['text']
-                   and t['start'] < item['end'] and t['end'] > item['start']]
-        if not matches:
-            turn = dict(start=item['start'], end=item['end'], speaker=name,
-                        text=item['text'], reaction=True, flags=[])
-            turns.append(turn)
-            matches.append(turn)
-        if (name and 'anchor' in item and name not in anchors
-                and any(t['start'] <= item['anchor'] < t['end'] for t in matches)
-                and not any(item['anchor'] in times for times in anchors.values())):
-            anchors[name] = [item['anchor']]
-    turns.sort(key=lambda t: t['start'])
+def isolated(turn):
+    """発言を伴わない反応だけの行かどうか。認識した区間に由来する行は発言として扱う。"""
+    return turn['text'].strip() in REACTIONS and 'segment' not in turn
+
+
+def mark_emotes(turns):
+    """本文に反応の表記がある行に emote を付ける。表記だけの行では表記に合わせる。"""
+    for turn in turns:
+        emote = next((e for e in EMOTES if f'（{e}）' in turn['text']), None)
+        if emote and ('emote' not in turn or turn['text'].strip() in REACTIONS):
+            turn['emote'] = emote

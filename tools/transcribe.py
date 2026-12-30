@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import sys
 from drive_media import media
+from reactions import isolated
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT/'runtime'
@@ -51,7 +52,7 @@ def exit_on_signal():
 
 def spoken(turn):
     """反応と画面共有の印を除いた、通常の発言かどうか。"""
-    return not (turn.get('reaction') or turn.get('share'))
+    return not (isolated(turn) or turn.get('share'))
 
 def stamp(t):
     h,r=divmod(round(t*1000),3600000)
