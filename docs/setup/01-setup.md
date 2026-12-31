@@ -16,14 +16,6 @@ Apple Silicon 搭載 Mac 上でローカルモデルが音声認識と話者分�
 
 Astra に聞かせる原音は、必要な秒数だけをローカルで取り出し、音声として渡す。
 
-文字起こしと通読改善には `claude` コマンドとそのログインが必要になる。Codex から依頼する場合も、全体を通読する担当をツールが `claude` で起動するため同じ準備が要る。
-
-```sh
-brew install --cask claude-code
-claude auth login
-claude auth status
-```
-
 音声判定、リアクション判定、部分聞き取りには `codex` コマンドとそのログインが必要になる。Claude Code から依頼する場合も、ツールが内部で `codex` を起動するため同じ準備が要る。`codex` は PATH から探し、なければ ChatGPT アプリ（`/Applications/ChatGPT.app`）に同梱のものを使う。どちらもない場合は CLI を導入し、ChatGPT アカウントでログインする。
 
 ```sh
@@ -36,6 +28,14 @@ ChatGPT アプリに同梱のものを使う場合は、次のコマンドでロ
 
 ```sh
 /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex login status
+```
+
+文字起こしと通読改善では、全体を通読する担当をツールが別に起動する。`claude` にログインしていれば `claude`、なければ `codex` を使うので、上の準備だけで足りる。`claude` を使う場合は次のコマンドで準備する。
+
+```sh
+brew install --cask claude-code
+claude auth login
+claude auth status
 ```
 
 ## 依存ソフトの取得方法

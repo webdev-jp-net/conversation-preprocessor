@@ -176,6 +176,7 @@ class ReviewPagesTest(unittest.TestCase):
         write_draft(self.root,self.turns)
         (self.root/'speakers.json').write_text('{}')
         with patch('local_reader.shutil.which',return_value=None), \
+                patch('partial_listen.CODEX_APP',str(self.root/'codex')), \
                 patch('builtins.input',side_effect=AssertionError('応答を求める前に止まる')), \
                 patch('sys.stdout',io.StringIO()), self.assertRaises(RuntimeError):
             review(self.root,stage)

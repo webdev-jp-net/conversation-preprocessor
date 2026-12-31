@@ -165,9 +165,9 @@ def main_read(turns, folder, instruction, dictionary=None, summary='', supplemen
         if (folder/name).is_file():
             print('LOCAL_MAIN_READ_FILE', folder/name, use)
     print('LOCAL_MAIN_READ_SUMMARY', json.dumps(summary, ensure_ascii=False))
-    print('Read で全部を開いて読み終えてから、直した内容を1行の JSON で送る。'
+    print('Read（なければ cat や sed）で全部を開いて読み終えてから、直した内容を1行の JSON で送る。'
           '例: {"corrections":{"35":"誤認識です。"},"lines":{"12":"名前太郎"},"join":[13],"break":[]}')
-    session = os.environ.get('CLAUDE_CODE_SESSION_ID')
+    session = local_reader.running_session()
     if not session:
         print('LOCAL_MAIN_READ 注意: セッション記録がない環境のため、全行を開いたかを確かめられません')
     while True:
