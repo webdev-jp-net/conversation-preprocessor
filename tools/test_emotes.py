@@ -18,7 +18,7 @@ class EmotesTest(unittest.TestCase):
             self.turns[0]['emote'] = emote
             self.write()
             self.assertEqual(self.issues(), before)
-        for emote in (None, '', '笑', [], ['smile'], ['（笑）'], ['笑', '笑'], [['笑']]):
+        for emote in (None, '', '笑', [], ['smile'], ['（笑）'], ['笑', '笑'], [['笑']], ['笑', '爆笑'], ['爆笑', '難色', '笑']):
             self.turns[0]['emote'] = emote
             self.write()
             self.assertIn('emoteの値不正', self.issues())
@@ -40,6 +40,12 @@ class EmotesTest(unittest.TestCase):
         mark_emotes(turns)
         self.assertEqual([t.get('emote') for t in turns], [['爆笑'], ['笑'], None, ['驚き'], None, ['驚き', '笑']])
         self.assertNotIn('emote', turns[2])
+
+    def test_a_big_laugh_replaces_a_laugh(self):
+        turns = [dict(text='え、（笑）はい。（爆笑）', segment=1), dict(text='はい。（笑）', segment=2, emote=['笑', '驚き', '爆笑']),
+                 dict(text='はい。', segment=3, emote=['難色', '笑'])]
+        mark_emotes(turns)
+        self.assertEqual([t['emote'] for t in turns], [['爆笑'], ['驚き', '爆笑'], ['難色', '笑']])
 
 
 if __name__ == '__main__':

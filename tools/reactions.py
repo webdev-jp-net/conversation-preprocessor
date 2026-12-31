@@ -24,16 +24,18 @@ def written(text):
 
 
 def valid(turn):
-    """emote は、重複のない値を1つ以上持つ配列。表記だけの行では表記と同じ1つにする。"""
+    """emote は、重複のない値を1つ以上持つ配列。爆笑に笑を重ねない。表記だけの行では表記と同じ1つにする。"""
     emotes = turn['emote']
     return (isinstance(emotes, list) and bool(emotes) and all(isinstance(e, str) and e in EMOTES for e in emotes)
-            and len(set(emotes)) == len(emotes)
+            and len(set(emotes)) == len(emotes) and not {'笑', '爆笑'} <= set(emotes)
             and (turn['text'].strip() not in REACTIONS or emotes == written(turn['text'])))
 
 
 def mark_emotes(turns):
-    """本文に反応の表記がある行に emote を付ける。表記だけの行では表記に合わせる。"""
+    """本文に反応の表記がある行に emote を付ける。表記だけの行では表記に合わせる。爆笑がある行の笑は外す。"""
     for turn in turns:
         emotes = written(turn['text'])
         if emotes and ('emote' not in turn or turn['text'].strip() in REACTIONS):
             turn['emote'] = emotes
+        if '爆笑' in (turn.get('emote') or []):
+            turn['emote'] = [emote for emote in turn['emote'] if emote != '笑']

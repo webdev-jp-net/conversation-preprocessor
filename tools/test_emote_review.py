@@ -158,6 +158,17 @@ class EmoteReviewTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run(4)
 
+    def test_a_big_laugh_replaces_the_written_laugh(self):
+        self.turns[2]['text'] = self.turns[3]['text'] = '話します。（笑）'
+        write_draft(self.root/'output', self.turns)
+        for hit in self.hits[1:3]:
+            hit['signs'] = [sign('爆笑')]
+        self.hits[3:] = []
+        self.hits[0]['signs'] = [sign('驚き')]
+        self.command()
+        self.command({'1': {'emote': ['驚き']}, '3': {'emote': ['爆笑']}, '4': {'emote': ['驚き', '爆笑']}})
+        self.assertEqual([t.get('emote') for t in self.saved()][2:4], [['爆笑'], ['驚き', '爆笑']])
+
     def test_changed_transcript_stops_the_review(self):
         self.command()
         write_draft(self.root/'output', self.turns[3:])
