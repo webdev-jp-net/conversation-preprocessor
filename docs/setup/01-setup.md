@@ -14,7 +14,29 @@ Apple Silicon 搭載 Mac 上でローカルモデルが音声認識と話者分�
 | Swift（Xcode Command Line Tools） | macOS Vision を用いた表示名の読み取り、および Google Drive のキーチェーン連携用ヘルパーの構築。 |
 | Tesseract と日本語認識データ | Meet の参加者表示名を読むための選択肢。現行環境は Tesseract 5.5.2。未導入の場合は macOS Vision を使用する。 |
 
-Astra に聞かせる原音は、必要な秒数だけをローカルで取り出し、音声として渡す。Codex へのログインが必要になる。
+Astra に聞かせる原音は、必要な秒数だけをローカルで取り出し、音声として渡す。
+
+文字起こしと通読改善には `claude` コマンドとそのログインが必要になる。Codex から依頼する場合も、全体を通読する担当をツールが `claude` で起動するため同じ準備が要る。
+
+```sh
+brew install --cask claude-code
+claude auth login
+claude auth status
+```
+
+音声判定、リアクション判定、部分聞き取りには `codex` コマンドとそのログインが必要になる。Claude Code から依頼する場合も、ツールが内部で `codex` を起動するため同じ準備が要る。`codex` は PATH から探し、なければ ChatGPT アプリ（`/Applications/ChatGPT.app`）に同梱のものを使う。どちらもない場合は CLI を導入し、ChatGPT アカウントでログインする。
+
+```sh
+brew install --cask codex
+codex login
+codex login status
+```
+
+ChatGPT アプリに同梱のものを使う場合は、次のコマンドでログイン状態を確認できる。未ログインなら末尾の `status` を外して実行する。
+
+```sh
+/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex login status
+```
 
 ## 依存ソフトの取得方法
 
@@ -82,7 +104,7 @@ speech.cpp はモデル ID から元の配布先を解決し、未取得のモ�
 | `nemotron-3-diarization` | 話者ごとの発話区間の推定 | 話者の照合 |
 | `haas-ja-v1.0` | 通常版の日本語音声認識 | `--audit` による比較検証など |
 
-通常処理で使う4モデルの事前取得例は以下のとおり。`haas-ja-v1.0` は比較検証などを行う際に追加取得できる。
+通常処理で使う3モデルの事前取得例は以下のとおり。`haas-ja-v1.0` は比較検証などを行う際に追加取得できる。
 
 ```sh
 HOME="$PWD/runtime" SPEECH_NO_UPDATE_CHECK=1 runtime/.local/bin/speech pull \

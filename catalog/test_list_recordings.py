@@ -1,10 +1,24 @@
 """台帳が現在の成果物の話者名をそのまま使うことを確認する。"""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from list_recordings import current_recording, participants
+from list_recordings import current_recording, participants, series_names
+
+
+class SeriesNamesTest(unittest.TestCase):
+    def test_missing_table_is_explained(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "series.tsv"
+            message = io.StringIO()
+            with contextlib.redirect_stderr(message):
+                self.assertEqual(series_names(path), {})
+            self.assertIn("series.example.tsv", message.getvalue())
+            path.write_text("series_id\tname\tsource_folder\nexample_meeting\tサンプル定例会\t\n", encoding="utf-8")
+            self.assertEqual(series_names(path), {"example_meeting": "サンプル定例会"})
 
 
 class ParticipantNamesTest(unittest.TestCase):

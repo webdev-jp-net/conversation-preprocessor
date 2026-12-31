@@ -23,9 +23,17 @@ def participants(path: Path) -> str:
     return "、".join(labels) or "未確認"
 
 
+def series_names(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        print("シリーズ表 catalog/series.tsv がまだありません。catalog/series.example.tsv をコピーして作成してください"
+              "（docs/catalog/RUNBOOK.md）。シリーズ名の代わりに ID を表示します。", file=sys.stderr)
+        return {}
+    with path.open(encoding="utf-8") as source:
+        return {row["series_id"]: row["name"] for row in csv.DictReader(source, delimiter="\t")}
+
+
 def main() -> None:
-    with (CATALOG / "series.tsv").open(encoding="utf-8") as source:
-        names = {row["series_id"]: row["name"] for row in csv.DictReader(source, delimiter="\t")}
+    names = series_names(CATALOG / "series.tsv")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(["録画ID", "シリーズ", "開始日時(JST)", "参加者（記録された話者）", "内容サマリー", "判定記録", "成果物"])
     recordings = ROOT / "recordings"

@@ -4,6 +4,7 @@
 
 Google Drive にアクセスする場合は、フォルダの確認を含め、接続前に必ず [このプロジェクトの Drive 接続手順](docs/setup/google-drive.md) を読む。
 
+- 使い方の案内や初期設定の依頼は、[README.md](README.md) と[初期環境構築の資料](docs/setup/01-setup.md)を読み、必要なコマンドとログインも含めて伝える。
 - 書き起こし済みの一覧、発言確認、会議をまたぐ比較、記事や分析への利用は [既存資料の参照](docs/catalog/USE.md)。
 - 既存の文字起こしの品質改善や作り直しの依頼は [文字起こしの品質改善](docs/transcription/LOCAL_QUALITY.md) を最初に読み、台帳で対象を特定して `tools/local_quality_review.py` を起動する。TODO は起動後に表示される `QUALITY_PLAN` の文言をそのまま使う。計画済みの場合は表示された項目で置き換える。違和感収集、全件の修正候補作成、別担当による採否判定、修正反映を各工程に分ける。
 - 「通読改善」を依頼されたら、台帳で対象の文字起こしを特定し、`python3 tools/local_read_through.py 録画の保存ディレクトリ` を対話入力を開いたまま実行する。`LOCAL_MAIN_READ` が出たら、あなた自身が全文を読み、会議全体を理解して直す（[通読改善](docs/transcription/LOCAL.md#通読改善)）。利用者に途中で確認を求めない。単に「通読して」と言われた場合は本文を読むだけで、これを起動しない。
