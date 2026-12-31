@@ -37,13 +37,13 @@ def playback(base: Path, intervals, slow=False):
 def main():
     import argparse
     import base64
-    from evidence import last, record
+    from evidence import entries, record, same
     from quality import rows
     parser=argparse.ArgumentParser()
     parser.add_argument('base',type=Path)
     parser.add_argument('intervals',type=float,nargs='+',help='開始秒と終了秒の組')
     parser.add_argument('--line',type=int,required=True,help='話者を確かめる行番号。1行につき1回だけ聞ける')
-    parser.add_argument('--again',action='store_true',help='前回の返答を受け取れなかったときだけ付ける。完了時に回数を表示する')
+    parser.add_argument('--again',action='store_true',help='前回の返答を受け取れなかったときに、1行につき1回だけ使える。完了時に回数を表示する')
     parser.add_argument('--slow',action='store_true')
     args=parser.parse_args()
     if len(args.intervals)%2:
@@ -53,7 +53,8 @@ def main():
     if not 1<=args.line<=len(turns):
         parser.error('行番号が文字起こしの範囲外です')
     turn=turns[args.line-1]
-    if last(args.base,'voice',turn['start'],turn['end']) and not args.again:
+    heard=sum(same(entry,turn['start'],turn['end']) for entry in entries(args.base,'voice'))
+    if heard and not (args.again and heard==1):
         parser.error(f'{args.line}行目の声は聞き終えています。その返答で決めてください')
     ranges=list(zip(args.intervals[::2],args.intervals[1::2]))
     if args.slow:

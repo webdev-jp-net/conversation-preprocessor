@@ -58,6 +58,17 @@ class EvidenceTest(unittest.TestCase):
         self.did('seen', 5)
         self.check(5, part)
 
+    def test_a_name_written_beforehand_does_not_stand_in_for_a_look(self):
+        self.did('heard', 5, sound='言葉')
+        self.turns[4]['speaker'] = '甲'
+        self.refused('画面を見てください', 5, turn(8., '甲'))
+        self.assertEqual(evidence.unsupported_names(self.base, self.turns), [5])
+        self.did('seen', 5)
+        self.check(5, turn(8., '甲'))
+        self.assertEqual(evidence.unsupported_names(self.base, self.turns), [])
+        self.turns.append(turn(0., '乙', UNKNOWN_SOUND))
+        self.assertEqual(evidence.unsupported_names(self.base, self.turns), [6])
+
     def test_giving_up_on_a_speaker_needs_a_look(self):
         self.did('heard', 5, sound='言葉')
         part = turn(8.)

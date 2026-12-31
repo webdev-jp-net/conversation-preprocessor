@@ -5,7 +5,7 @@ from pathlib import Path
 
 from evidence import totals
 from local_quality_review import revise_output
-from quality import PENDING_READ, UNKNOWN_SOUND, needs_check, open_notes, rows
+from quality import PENDING_READ, UNKNOWN_SOUND, needs_check, open_notes, rewritten, rows
 from speakers import recording_tracks, surroundings, voice_owners
 from transcribe import save
 
@@ -38,6 +38,8 @@ def review(recording):
         raise ValueError(f'{UNKNOWN_SOUND}が{unknown}件あります。音声判定の1から始めてください（tools/partial_listen_all.py）')
     if json.loads((recording/'output/metadata.json').read_text()).get(PENDING_READ):
         raise ValueError('言葉を入れた後の通読が済んでいません。先に通読改善を行ってください')
+    if rewritten(recording/'output'):
+        print('AUDIO_REVIEW 注意: この文字起こしは、決められたコマンド以外で書き換えられています', flush=True)
     waiting = remaining(base, turns)
     if waiting:
         for item in waiting:

@@ -9,7 +9,7 @@ from evidence import SILENT, check_speaker, check_voices, context_note, earlier,
 from local_quality_review import revise_output
 from partial_listen import hear
 from partial_listen_apply import replace
-from quality import HEARD, PENDING_READ, UNKNOWN_SOUND, open_notes, refuse_claims, rows, validate_notes, write_draft
+from quality import CONTEXT, HEARD, PENDING_READ, UNKNOWN_SOUND, open_notes, refuse_claims, rows, validate_notes, write_draft
 from review_pages import pages
 from series_dictionary import load
 from speakers import prune_anchors, recording_tracks, surroundings, voice_owners
@@ -232,7 +232,9 @@ def settle(base, turns, terms):
     done, rest, extra = {}, {}, {}
     for n in lines:
         if n not in split:
-            done[n] = (readings[n]['text'], 'context', None)
+            words = '」「'.join(choice['word'] for choice in readings[n]['choices'])
+            done[n] = (readings[n]['text'], 'context', dict(
+                category='本文・辞書', detail=f'{CONTEXT}。原音は聞いていない。選んだ言葉は「{words}」'))
         elif 'error' not in heard[n]:
             text = match(readings[n], heard[n]['text'])
             # 疑った言葉が合っていても、行全体が音と違えば、ほかの誤りや抜けがある。
@@ -259,7 +261,7 @@ def settle(base, turns, terms):
         done[n] = (answer['text'], 'again', None if known else context_note(sound))
     for n, (text, how, note) in done.items():
         turn = turns[n-1]
-        notes = [old for old in turn['notes'] if old['category'] != '本文・辞書' or old['detail'].startswith(HEARD)]
+        notes = [old for old in turn['notes'] if old['category'] != '本文・辞書' or old['detail'].startswith((HEARD, CONTEXT))]
         turn.update(text=text, notes=[*notes, *extra.get(n, []), *([note] if note else [])])
         if not turn['notes']:
             del turn['notes']

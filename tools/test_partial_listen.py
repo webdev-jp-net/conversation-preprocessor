@@ -103,7 +103,7 @@ class PartialListenTest(unittest.TestCase):
         command = ['partial_listen.py', str(self.recording), '10', '12']
         def run(*more):
             shown = io.StringIO()
-            with patch('sys.argv', [*command, *more]), patch('sys.stderr', shown), patch('sys.stdout', shown), \
+            with patch('local_reader.said_by_user', lambda text: text == '10秒の音を教えて'), patch('sys.argv', [*command, *more]), patch('sys.stderr', shown), patch('sys.stdout', shown), \
                     patch.object(partial_listen, 'AppServer', FakeServer), patch.object(partial_listen, 'playback', return_value=b''):
                 FakeServer.answers = [said('はい')]
                 try:
@@ -112,6 +112,7 @@ class PartialListenTest(unittest.TestCase):
                     pass
             return shown.getvalue()
         self.assertIn('partial_listen_all.py', run())
+        self.assertIn('見つかりません', run('--request', '頼まれたので聞きます'))
         with recording_lock(self.recording.resolve()):
             self.assertIn('実行中です', run('--request', '10秒の音を教えて'))
         self.assertEqual(self.ledger('asked'), [])

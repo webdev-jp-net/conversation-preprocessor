@@ -236,7 +236,7 @@ class ScreenShareTest(unittest.TestCase):
         (self.base/'processing.json').write_text(json.dumps(dict(source, source=str(recorded(30)))))
         saved, metadata = command(0)
         self.assertEqual((saved, metadata['screen_share']), (turns, 'none'))
-        self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock'])
+        self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock', 'transcript.sha256'])
 
     def test_each_answer_is_its_own_command_and_nothing_remains(self):
         output, work = self.root/'output', self.root/'work'
@@ -258,7 +258,7 @@ class ScreenShareTest(unittest.TestCase):
             self.assertEqual(overview.call_count, 1)
         self.assertEqual([t.get('share') for t in rows(output/'transcript.jsonl')][:2], [None, 'start'])
         self.assertEqual({p.name for p in work.iterdir()}, before)
-        self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock'])
+        self.assertEqual(sorted(p.name for p in self.base.parent.iterdir()), ['initial', 'quality-review.lock', 'transcript.sha256'])
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             agent.command(self.root, '{"next": true}')
 

@@ -1,6 +1,7 @@
 """Validate a single recording. Exit 2 means the draft needs more work."""
 import argparse
 import ctypes
+import hashlib
 import os
 import sys
 import json
@@ -23,6 +24,9 @@ NOTE_CATEGORIES = ('話者', '区切り', '本文・辞書')
 HEARD = '原音確認済み'  # この語で始まる申し送りは、音で確かめ終えたことを示す
 
 
+CONTEXT = '文脈で決定'  # この語で始まる申し送りは、原音を聞かずに決めたことを示す
+
+
 def validate_notes(notes):
     """Validate optional per-turn handoff notes for original-media review."""
     if not isinstance(notes, list):
@@ -37,8 +41,8 @@ def validate_notes(notes):
 
 def refuse_claims(notes, old):
     """Only the program may say that something was checked against the original sound."""
-    if any(note['detail'].startswith(HEARD) and note not in old for note in notes):
-        raise ValueError(f'「{HEARD}」はプログラムが付ける印です。申し送りには書けません')
+    if any(note['detail'].startswith((HEARD, CONTEXT)) and note not in old for note in notes):
+        raise ValueError(f'「{HEARD}」「{CONTEXT}」はプログラムが付ける印です。申し送りには書けません')
 
 
 def review_notes(draft):
@@ -109,7 +113,7 @@ PENDING_READ = 'read_through_pending'  # 言葉を入れた後の通読がまだ
 
 
 def open_notes(turn):
-    return [note for note in turn.get('notes', []) if not note['detail'].startswith(HEARD)]
+    return [note for note in turn.get('notes', []) if not note['detail'].startswith((HEARD, CONTEXT))]
 
 
 def needs_check(turn):
@@ -137,7 +141,7 @@ def continues(left, right):
     """right を left の続きとして1つの発言にまとめられるかどうか。"""
     return (bool(left.get('speaker')) and left['speaker'] == right.get('speaker')
             and left['end'] <= right['start']
-            and not any(t.get('overlap') or t.get('share') for t in (left, right)))
+            and not any(t.get('overlap') or t.get('share') or t['text'] == UNKNOWN_SOUND for t in (left, right)))
 
 
 def render(turns):
@@ -165,11 +169,12 @@ def render(turns):
             shown.append(display[-1])
     for turn in display:
         start, end = stamp(turn['start']), stamp(turn['end'])
-        speaker = turn.get('speaker') or '話者未特定'
+        speaker = turn.get('speaker') or '→'.join(turn.get('speakers', [])) or '話者未特定'
         text = turn['text']
         if turn.get('share'):
             text = f'{text[:-1]}：{speaker}］'
-        bare = text == UNKNOWN_SOUND or turn.get('share')
+        # 言葉がまだない音は、誰の声か判定できていれば名前を出す。
+        bare = turn.get('share') or text == UNKNOWN_SOUND and speaker == '話者未特定'
         label = '' if bare else '　' + speaker
         paragraphs.append(f"**{start[:8]}{label}**  \n{text}")
         if turn.get('screens'):
@@ -327,9 +332,11 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
                 issues['存在しない区間'].append(n)
         name=t.get('speaker','').strip()
         if t['text'] == UNKNOWN_SOUND:
-            if reaction or name or key not in unrecognized:
+            if reaction or key not in unrecognized or name and t.get('speakers'):
                 issues['判別不明音の対応ずれ'].append(n)
             continue
+        if 'speakers' in t:
+            issues['話者の並びの残り'].append(n)
         anchors=speakers.get(name,[])
         if not name or re.search('不明|未特定|^話者|^Speaker',name,re.I) or not any(
             isinstance(x,(int,float)) and 0<=x<duration for x in anchors):
@@ -344,6 +351,10 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             issues['聞き直し'].append(n)
         if n>1 and name==turns[n-2].get('speaker') and norm(t['text'])==norm(turns[n-2]['text']) and len(norm(t['text']))>8:
             issues['重複候補'].append(n)
+    if any(t['text'] == UNKNOWN_SOUND and (t.get('speaker') or t.get('speakers')) for t in turns):
+        from evidence import unsupported_names
+        for n in unsupported_names(base, turns):
+            issues['根拠のない話者名'].append(n)
     for r in original:
         group=by_id[r['id']]
         if not group and r['id'] in unrecognized:
@@ -427,8 +438,28 @@ def gate(base, draft, reference=None, *, check_deletions=False, check_gaps=False
     return 0
 
 
+def run_by_a_tool():
+    """A script written on the spot skips every check on words and speakers, so it may not replace a transcript."""
+    main = getattr(sys.modules['__main__'], '__file__', None)
+    return bool(main) and (Path(main).resolve().parent == Path(__file__).resolve().parent or 'unittest' in Path(main).parts)
+
+
+def fingerprint(output):
+    return hashlib.sha256((output/'transcript.jsonl').read_bytes()).hexdigest()
+
+
 def install_release(stage: Path, dest: Path) -> None:
+    if not run_by_a_tool():
+        raise RuntimeError('文字起こしは tools/ のコマンドで直してください。その場で書いた処理からは置き換えられません')
     install_tree(stage, dest, 'output')
+    if (dest.parent/'work/local-only').is_dir() and (dest/'transcript.jsonl').is_file():
+        (dest.parent/'work/local-only/transcript.sha256').write_text(fingerprint(dest)+'\n')
+
+
+def rewritten(output):
+    """Tell whether the transcript was changed by anything but the tools since they last wrote it."""
+    path = output.parent/'work/local-only/transcript.sha256'
+    return path.is_file() and path.read_text().strip() != fingerprint(output)
 
 
 def install_tree(stage: Path, dest: Path, kind: str) -> None:

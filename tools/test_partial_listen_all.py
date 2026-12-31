@@ -164,7 +164,9 @@ class SettleTest(unittest.TestCase):
         turns = [doubted(0., '赤い箱です。', VOICE)]
         how, shown = self.settle(turns, [], {'lines': {'1': reading('青い箱です。', '青い')}})
         self.assertEqual((how, self.asked), (['context'], []))
-        self.assertEqual((turns[0]['text'], turns[0]['notes']), ('青い箱です。', [VOICE]))
+        self.assertEqual((turns[0]['text'], turns[0]['notes'][0]), ('青い箱です。', VOICE))
+        self.assertIn('原音は聞いていない。選んだ言葉は「青い」', turns[0]['notes'][1]['detail'])
+        self.assertFalse(partial_listen_all.doubts_words(turns[0]))
         self.assertNotIn('"heard"', shown)
 
     def test_the_sound_picks_between_candidates_without_another_question(self):

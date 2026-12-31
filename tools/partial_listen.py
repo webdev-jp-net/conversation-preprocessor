@@ -199,6 +199,7 @@ def hear(base: Path, start: float, end: float, request: str = '') -> dict:
 
 def main() -> None:
     from local_quality_review import recording_lock
+    from local_reader import said_by_user
     parser = argparse.ArgumentParser(description='利用者に頼まれた録画の1区間を、Astraで聞き取る')
     parser.add_argument('recording', type=Path)
     parser.add_argument('start', type=float)
@@ -208,6 +209,8 @@ def main() -> None:
     if not args.request.strip():
         parser.error('単発の聞き取りは、利用者に区間を頼まれたときだけ使えます。--request に依頼文を付けてください。'
                      '文字起こしの疑いは文脈と辞書で決め、残りは partial_listen_all.py で片づけてください')
+    if not said_by_user(args.request):
+        parser.error('--request の文が、利用者の発言に見つかりません。利用者が書いた言葉をそのまま指定してください')
     try:
         with recording_lock(args.recording.resolve()):
             print(json.dumps(listen(args.recording, args.start, args.end, args.request.strip()), ensure_ascii=False))

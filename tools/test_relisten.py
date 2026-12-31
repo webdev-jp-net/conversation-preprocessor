@@ -32,6 +32,7 @@ class RelistenTest(unittest.TestCase):
             self.assertEqual(run('--line', '1'), 'UklGRg==\n')
             self.assertIn('聞き終えています', run('--line', '1'))
             self.assertEqual(run('--line', '1', '--again'), 'UklGRg==\n')
+            self.assertIn('聞き終えています', run('--line', '1', '--again'))
             self.assertEqual(totals(base)['voices'], 2)
 
 

@@ -116,6 +116,16 @@ def check_speaker(base, part, spans, owners, *, final):
         raise ValueError(f"{part['start']}秒からの話者は、声の識別だけでは決まりません。partial_view.py で画面を見てください")
 
 
+def unsupported_names(base, turns):
+    """Return the lines without words whose speaker neither the voice nor a look at the recording supports."""
+    named = [(n, t) for n, t in enumerate(turns, 1) if t['text'] == UNKNOWN_SOUND and (t.get('speaker') or t.get('speakers'))]
+    if not named:
+        return []
+    spans, owners = recording_tracks(base), voice_owners([t for t in turns if t['text'] != UNKNOWN_SOUND])
+    return [n for n, t in named if not found(base, 'seen', t)
+            and (t.get('speakers') or sole_voice(t, spans, owners) != t['speaker'])]
+
+
 def check_parts(base, turns, line, parts):
     """Refuse a decision about one line unless the work it claims is on record."""
     old = turns[line-1]
@@ -129,7 +139,8 @@ def check_parts(base, turns, line, parts):
         raise ValueError(f'{line}行目は、まだ聞いた記録がありません。partial_listen_all.py で聞いてください')
     if not parts and any(entry['sound'] not in SILENT for entry in heard):
         raise ValueError(f'{line}行目は言葉が聞こえています。取り除けません')
-    if old.get('speaker') and not old.get('flags') and not doubts & {'話者', '区切り'} and all(
+    # 言葉のない行に先に付けた名前は、話者の検査を省く理由にしない。
+    if old['text'] != UNKNOWN_SOUND and old.get('speaker') and not old.get('flags') and not doubts & {'話者', '区切り'} and all(
             part['speaker'] == old['speaker'] for part in parts):
         return
     spans, owners = recording_tracks(base), voice_owners(turns)

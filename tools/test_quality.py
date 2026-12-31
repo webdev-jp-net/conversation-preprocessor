@@ -140,6 +140,32 @@ class QualityTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '通読が済んでいません'):
                 partial_listen_all.edit(output, self.base, [], [], self.base/'dictionary.tsv')
 
+    def test_an_unknown_sound_shows_whose_voice_it_is(self):
+        from quality import render
+        sound = dict(start=1., end=2., text='［判別不明音］', flags=[], join_previous=True)
+        before = dict(start=0., end=1., speaker='甲', text='はい。', flags=[])
+        shown = lambda **who: render([before, dict(sound, **who)])
+        self.assertIn('　甲**  \n［判別不明音］', shown(speaker='甲')[0])
+        self.assertIn('甲→乙　［判別不明音］', shown(speaker='', speakers=['甲', '乙'])[1])
+        self.assertIn('**00:00:01**', shown(speaker='')[0])
+
+    def test_only_the_tools_replace_a_transcript(self):
+        from unittest.mock import patch
+        import quality
+        dest = self.base.parent/'output'
+        (self.base.parent/'work/local-only').mkdir(parents=True)
+        shutil.copytree(self.draft, dest)
+        for name in (None, '/tmp/fix.py'):
+            with patch.object(quality.sys.modules['__main__'], '__file__', name), self.assertRaisesRegex(RuntimeError, 'その場で書いた'):
+                quality.install_release(self.draft, dest)
+        self.assertFalse(quality.rewritten(dest))
+        with patch.object(quality, 'install_tree'):
+            quality.install_release(self.draft, dest)
+        self.assertFalse(quality.rewritten(dest))
+        with (dest/'transcript.jsonl').open('a') as out:
+            out.write('\n')
+        self.assertTrue(quality.rewritten(dest))
+
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
         from unittest.mock import patch

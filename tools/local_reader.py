@@ -12,6 +12,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 TEMPLATE = Path(__file__).with_name('local_reader_prompt.txt')
@@ -61,6 +62,39 @@ def words(content):
         return content
     return ''.join(words(block.get('text') or block.get('content') or '')
                    for block in content or [] if isinstance(block, dict))
+
+
+def said_by_user(text, days=2):
+    """Tell whether the user wrote these very words in the running agent's session."""
+    wanted = plain(text)
+    if len(wanted) < 6:
+        return False
+    if os.environ.get('CLAUDE_CODE_SESSION_ID'):
+        messages = ((entry.get('message') or {}).get('content') for entry in record(os.environ['CLAUDE_CODE_SESSION_ID'])
+                    if entry.get('type') == 'user' and not entry.get('isMeta'))
+    else:
+        messages = codex_messages(days)
+    for content in messages:
+        blocks = [content] if isinstance(content, str) else [
+            block.get('text') or '' for block in content or [] if isinstance(block, dict) and block.get('type') in ('text', 'input_text')]
+        if any(wanted in plain(block) for block in blocks if not block.lstrip().startswith(('<', '#', '['))):
+            return True
+    return False
+
+
+def codex_messages(days):
+    home = Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')
+    since = time.time()-days*86400
+    for path in home.glob('sessions/*/*/*/*.jsonl'):
+        if path.stat().st_mtime < since:
+            continue
+        with path.open(encoding='utf-8', errors='replace') as lines:
+            for line in lines:
+                if '"role":"user"' in line.replace(' ', '')[:400]:
+                    try:
+                        yield json.loads(line)['payload'].get('content')
+                    except (ValueError, KeyError, AttributeError):
+                        continue
 
 
 def delivered():
