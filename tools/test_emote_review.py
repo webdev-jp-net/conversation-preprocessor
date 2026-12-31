@@ -114,6 +114,17 @@ class EmoteReviewTest(unittest.TestCase):
         self.command({'3': {'emote': ['難色']}})
         self.assertEqual(self.saved()[2]['emote'], ['笑', '難色'])
 
+    def test_a_clear_laugh_does_not_replace_earlier_values_unseen(self):
+        before = {3: ['笑', '思案'], 4: ['爆笑'], 5: ['笑']}
+        write_draft(self.root/'output', [dict(t, emote=before[n]) if n in before else dict(t, emote=[]) if n == 1 else t
+                                         for n, t in enumerate(self.turns, 1)])
+        for hit in self.hits:
+            hit['signs'] = [sign('笑', '明瞭')]
+        shown = [json.loads(line.split(' ', 1)[1]) for line in self.command().splitlines() if '段目 {' in line]
+        self.assertEqual([(row['line'], row['now']) for row in shown], [(3, ['笑', '思案']), (4, ['爆笑'])])
+        self.command({'3': {'emote': ['笑', '思案']}, '4': {'emote': ['笑']}})  # 残すことも、直すこともできる
+        self.assertEqual([t.get('emote') for t in self.saved()][2:6], [['笑', '思案'], ['笑'], ['笑'], ['笑']])
+
     def test_restore_returns_only_the_named_values(self):
         saved = self.root/'saved'
         saved.mkdir()
@@ -124,11 +135,25 @@ class EmoteReviewTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
                     patch('sys.argv', ['x', str(self.root), '--restore', str(saved), '--lines', *map(str, lines)]):
                 return main()
-        for wrong in ((1,), (5,), (99,), ()):  # 値がすでにある、控えに値がない、行がない、行を指定しない
+        for wrong in ((1,), (5,), (99,), ()):  # すでに控えと同じ値、控えに値がない、行がない、行を指定しない
             with self.assertRaises(SystemExit):
                 run(*wrong)
         self.assertEqual(run(3), 0)
         self.assertEqual([t.get('emote') for t in self.saved()][2:4], [['驚き', '難色'], None])
+        write_draft(saved, [dict(t, emote=['難色', '笑']) if n == 3 else t for n, t in enumerate(kept, 1)])
+
+        def replace(value):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                    patch('sys.argv', ['x', str(self.root), '--restore', str(saved), '--replace', json.dumps(value)]):
+                return main()
+        with self.assertRaises(SystemExit):
+            run(3)  # 行番号だけでは、今ある値を置き換えない
+        for wrong in ({'3': '別の文。'}, ['3'], {'x': '話します。'}, {}):
+            with self.assertRaises(SystemExit):
+                replace(wrong)
+        self.assertEqual(self.saved()[2]['emote'], ['驚き', '難色'])
+        self.assertEqual(replace({'3': self.turns[2]['text']}), 0)
+        self.assertEqual([t.get('emote') for t in self.saved()][2:4], [['難色', '笑'], None])
         write_draft(saved, [dict(t, text='別の文。') for t in kept])
         with self.assertRaises(SystemExit):
             run(4)

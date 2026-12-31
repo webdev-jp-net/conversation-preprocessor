@@ -35,7 +35,7 @@ def candidates(turns, hits):
         n = by_start.get((hit['start'], hit['speaker']))
         text = turns[n-1]['text'] if n else ''
         if n and text.strip() not in REACTIONS and {sign['emote'] for sign in hit['signs']}-set(written(text)):
-            result.append(dict(hit, line=n))
+            result.append(dict(hit, line=n, now=turns[n-1].get('emote', [])))
     return sorted(result, key=lambda hit: hit['line'])
 
 
@@ -43,7 +43,8 @@ def means(item):
     """画像が要るかどうかで決め方を分ける。声に複数の様子がある候補は、必ず画像を見る。"""
     kinds = {sign['emote'] for sign in item['signs']}
     if kinds == {'笑'} and any(sign['strength'] == '明瞭' for sign in item['signs']):
-        return 'voice'
+        # 前に決めた笑い以外の値があれば、自動で置き換えずに見直す。
+        return 'image' if set(item['now'])-{'笑'} else 'voice'
     return 'text' if kinds == {'思案'} else 'image'
 
 
@@ -141,7 +142,7 @@ def show(state, turns, folder, command):
     for row, item in enumerate(page, 1):
         turn = turns[item['line']-1]
         print(f"{row}段目" if looked else '-', json.dumps(dict(line=item['line'], speaker=turn['speaker'], text=turn['text'],
-                                         voice=item['signs'], **around(turns, item['line'])), ensure_ascii=False))
+                                         now=item['now'], voice=item['signs'], **around(turns, item['line'])), ensure_ascii=False))
     print((f'1段が1つの発言で、左から時刻順に{CUTS}カット。映っている人の顔と、声の手がかりを突き合わせて emote を決めてください。\n' if looked else
            '声の手がかりと前後の会話から emote を決めてください。画像は要りません。\n')
           + ''.join(f'- {emote}: {meaning}\n' for emote, meaning in EMOTES.items())
@@ -149,6 +150,7 @@ def show(state, turns, folder, command):
           '同時に出ている様子も、途中で切り替わった様子も、すべて付けます。並びは出てきた順です。値ごとに別々の手がかりがあるときだけ足し、迷ったからという理由で並べません。爆笑には笑を重ねません。\n'
           '思案は、本人の中で答えがまだ決まっていないと、セリフか前後の会話から言えるときに付けます。決まっていることを説明する途中の言いよどみや、探し物、名前の思い出しには付けません。\n'
           'どの値を付けても、事実と異なる意味を持たせてしまうときだけ null にし、どの値がどの手がかりと食い違うかを why に書いてください。\n'
+          'now は今付いている値です。答えた値に置き換わるので、合っている値は答えにも入れてください。\n'
           'cue は声から聞き取った言葉で、text と違うことがあります。別の人の声だと分かるときは、本人の様子に数えないでください。\n'
           +('顔が見えないときや、別の人が映っているときは、爆笑も含めて声の手がかりで決めてください。見る画像はこの1枚だけです。\n' if looked else '')
           +f"""答え方 {command} --answer '{{"{page[0]['line']}": {{"emote": ["値"]}}, "行番号": {{"emote": null, "why": "食い違う値と手がかり"}}}}'""",
@@ -200,26 +202,31 @@ def finish(recording, state):
     return code
 
 
-def restore(recording, saved, lines):
-    """指定した発言の emote を、控えの値に戻す。発言が控えと同じで、今は値がないものに限る。"""
-    before = rows(saved/'transcript.jsonl')
+def restore(recording, saved, lines, replace):
+    """指定した発言の emote を、控えの値に戻す。発言が控えと同じものに限る。今の値を置き換えるのは、replace で本文も一致した行だけ。"""
+    before, changes = rows(saved/'transcript.jsonl'), []
 
     def edit(stage, base):
         turns = rows(stage/'transcript.jsonl')
-        for n in lines:
+        for n in [*lines, *replace]:
             if not 1 <= n <= min(len(turns), len(before)):
                 raise ValueError(f'{n}行目はありません')
             old, turn = before[n-1], turns[n-1]
             if any(old[key] != turn[key] for key in ('start', 'end', 'speaker', 'text')):
                 raise ValueError(f'{n}行目の発言が控えと違います')
-            if 'emote' in turn or 'emote' not in old:
-                raise ValueError(f'{n}行目は、すでに値があるか、控えに値がありません')
+            if 'emote' not in old or turn.get('emote') == old['emote']:
+                raise ValueError(f'{n}行目は、控えに値がないか、すでに控えと同じ値です')
+            if n in replace and replace[n] != turn['text']:
+                raise ValueError(f"{n}行目の本文が指定と違います: {turn['text']}")
+            if n not in replace and 'emote' in turn:
+                raise ValueError(f'{n}行目は、すでに値があります。置き換えるには --replace で本文も指定してください')
+            changes.append(f"{n}行目 {'・'.join(turn.get('emote', [])) or 'なし'} → {'・'.join(old['emote'])} {turn['text']}")
             turn['emote'] = old['emote']
         write_draft(stage, turns)
     checked = io.StringIO()
     with redirect_stdout(checked):
         code = revise_output(recording, edit)
-    print(checked.getvalue() if code else f'EMOTE_REVIEW OK {len(lines)}件を控えから戻しました', flush=True)
+    print(checked.getvalue() if code else '\n'.join([f'EMOTE_REVIEW OK {len(changes)}件を控えから戻しました', *changes]), flush=True)
     return code
 
 
@@ -229,9 +236,14 @@ def main():
     parser.add_argument('--answer', metavar='JSON', help='直前に表示された画像への答え。付けなければ最初から始める')
     parser.add_argument('--restore', type=Path, metavar='控え', help='控えた output から emote を戻す。--lines で発言を指定する')
     parser.add_argument('--lines', type=int, nargs='+', default=[], help='控えから戻す発言の行番号')
+    parser.add_argument('--replace', type=json.loads, metavar='JSON', default={},
+                        help='今の値を控えの値に置き換える発言。{"行番号": "今の本文"} で指定する')
     args = parser.parse_args()
-    if bool(args.restore) != bool(args.lines) or args.restore and args.answer is not None:
-        parser.error('--restore と --lines は一緒に、--answer を付けずに指定してください')
+    if not isinstance(args.replace, dict) or not all(n.isdecimal() and isinstance(text, str) for n, text in args.replace.items()):
+        parser.error('--replace は {"行番号": "今の本文"} の形で指定してください')
+    replace = {int(n): text for n, text in args.replace.items()}
+    if bool(args.restore) != bool(args.lines or replace) or args.restore and args.answer is not None:
+        parser.error('--restore は --lines か --replace と一緒に、--answer を付けずに指定してください')
     exit_on_signal()
     recording = args.recording.resolve()
     work = recording/'work/emote'
@@ -239,7 +251,7 @@ def main():
     command = f'python3 tools/emote_review.py {shlex.quote(str(args.recording))}'
     try:
         if args.restore:
-            return restore(recording, args.restore.resolve(), args.lines)
+            return restore(recording, args.restore.resolve(), args.lines, replace)
         if args.answer is None:
             progress.unlink(missing_ok=True)
             state = begin(recording, folder)
