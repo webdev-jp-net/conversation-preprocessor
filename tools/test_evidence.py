@@ -29,6 +29,9 @@ class EvidenceTest(unittest.TestCase):
             patcher = patch.object(evidence, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = patch('speaker_look.look', return_value='view.png')
+        self.look = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def check(self, line, *parts):
         evidence.check_parts(self.base, self.turns, line, list(parts))
@@ -49,38 +52,32 @@ class EvidenceTest(unittest.TestCase):
         self.did('heard', 5, sound='言葉')
         self.refused('取り除けません', 5)
 
-    def test_a_name_the_voice_does_not_support_needs_a_look(self):
+    def test_a_name_passes_without_bringing_up_the_picture(self):
         self.did('heard', 5, sound='言葉')
-        part = turn(8., '甲')
-        self.refused('画面を見てください', 5, part)
-        self.did('seen', 1)
-        self.refused('画面を見てください', 5, part)
-        self.did('seen', 5)
-        self.check(5, part)
+        self.check(5, turn(8., '甲'))
+        self.look.assert_not_called()
 
-    def test_a_name_written_beforehand_does_not_stand_in_for_a_look(self):
-        self.did('heard', 5, sound='言葉')
+    def test_a_name_written_beforehand_needs_a_look(self):
         self.turns[4]['speaker'] = '甲'
-        self.refused('画面を見てください', 5, turn(8., '甲'))
         self.assertEqual(evidence.unsupported_names(self.base, self.turns), [5])
         self.did('seen', 5)
-        self.check(5, turn(8., '甲'))
         self.assertEqual(evidence.unsupported_names(self.base, self.turns), [])
         self.turns.append(turn(0., '乙', UNKNOWN_SOUND))
         self.assertEqual(evidence.unsupported_names(self.base, self.turns), [6])
 
-    def test_giving_up_on_a_speaker_needs_a_look(self):
+    def test_an_answer_without_a_name_brings_up_the_picture(self):
         self.did('heard', 5, sound='言葉')
+        for nobody in ('', '不明', '話者未特定'):
+            self.refused('view.png', 5, turn(8., nobody))
+        self.assertEqual(self.look.call_count, 3)
         part = turn(8.)
-        self.refused('画面を見てください', 5, part)
-        self.did('seen', 5)
-        self.check(5, part)
+        with patch.object(evidence, 'has_video', return_value=False):
+            self.check(5, part)
         evidence.settle_speaker(part)
         self.assertEqual(part['notes'], [note('話者', '原音確認済み。画面と声では決まらない')])
 
     def test_only_the_program_may_say_it_was_checked(self):
         self.did('heard', 5, sound='言葉')
-        self.did('seen', 5)
         self.refused('プログラムが付ける印', 5, turn(8., notes=[note('話者', '原音確認済み。画面と声では決まらない')]))
 
     def test_ones_own_voice_cannot_be_given_to_another(self):
@@ -103,7 +100,6 @@ class EvidenceTest(unittest.TestCase):
     def test_a_known_voice_cannot_be_left_blank_and_needs_nothing_more(self):
         self.turns[1].update(speaker='', flags=['話者照合待ち'])
         self.turns.append(turn(10., '甲', voice='speaker_0'))
-        self.did('seen', 2)
         self.refused('甲と分かっています', 2, turn(2.))
         self.check(2, turn(2., '甲'))
 

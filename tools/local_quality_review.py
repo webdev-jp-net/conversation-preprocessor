@@ -365,7 +365,7 @@ def before_report(base, draft, reference=None, *, always=False, max_rounds=MAX_R
     """The report gate invokes the same routine for reported or machine failures."""
     previous = set()
     if not always:
-        review_notes(draft)
+        review_notes(base, draft)
     code = gate(base, draft, reference, local_only=True)
     issues = [] if always else report_issues()
     if always or code or issues:
@@ -380,7 +380,7 @@ def before_report(base, draft, reference=None, *, always=False, max_rounds=MAX_R
             trigger = [*issues, *(['機械検査不合格'] if code else [])]
             if not review(draft, trigger=trigger, max_rounds=max_rounds):
                 return 2
-            review_notes(draft)
+            review_notes(base, draft)
             code = gate(base, draft, reference, local_only=True)
             issues = report_issues()
             if not code and not issues:

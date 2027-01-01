@@ -106,6 +106,21 @@ class LocalReadThroughTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('既存の成果物を維持', text)
 
+    def test_an_open_speaker_keeps_the_edition_until_it_is_settled(self):
+        turns = rows(self.output/'transcript.jsonl')
+        turns[1]['speaker'] = ''
+        write_draft(self.output, turns)
+        (self.output/'speakers.json').write_text('{"甲":[0.5]}')
+        answer = {'line': '2', 'speaker': '乙', 'notes': []}
+        with patch('speakers.recording_tracks', return_value=[]), patch('speaker_look.look', return_value='view.png'):
+            code, text = self.run_steps({}, dict(answer, speaker='不明'))
+            self.assertEqual(code, 2)
+            self.assertIn('SPEAKER_LOOK view.png', text)
+            self.assertIn('既存の成果物を維持', text)
+            self.assertEqual(rows(self.output/'transcript.jsonl')[1]['speaker'], '')
+            self.assertEqual(self.run_steps({}, answer)[0], 0)
+        self.assertEqual(rows(self.output/'transcript.jsonl')[1]['speaker'], '乙')
+
     def test_a_missing_session_record_is_stated(self):
         code, text = self.run_steps({}, session=None)
         self.assertEqual(code, 0)

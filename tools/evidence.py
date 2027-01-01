@@ -2,7 +2,7 @@
 import json
 import threading
 
-from quality import HEARD, UNKNOWN_SOUND, open_notes, refuse_claims
+from quality import HEARD, NOT_A_NAME, UNKNOWN_SOUND, open_notes, refuse_claims
 from reactions import REACTIONS
 from speakers import recording_tracks, voice_owners
 from transcribe import cer, has_video, norm
@@ -103,17 +103,27 @@ def check_voices(base, turn, parts, spans, owners):
                              '聞き取り結果に対応する言葉がなければ、その部分の text を null にしてください')
 
 
-def check_speaker(base, part, spans, owners, *, final):
-    """Refuse a name or a blank that neither the voice nor a look at the recording supports."""
+def needs_look(base, part, spans, owners):
+    """Tell whether the voice leaves this speaker open, so that someone has to decide it."""
     voice = sole_voice(part, spans, owners)
     if part['speaker'] and part['speaker'] == voice:
-        return
+        return False
+    return has_video(base) or bool(voice and not part['speaker'])
+
+
+def check_speaker(base, part, spans, owners, *, final):
+    """Refuse an answer without a name, and bring up the picture that shows who was speaking."""
+    from speaker_look import look
+
+    voice = sole_voice(part, spans, owners)
     if not part['speaker'] and voice:
         raise ValueError(f"{part['start']}秒からの声は、声の識別で{voice}と分かっています")
-    if not part['speaker'] and not final:
+    if not final or not part['speaker'] and not has_video(base):
         return
-    if has_video(base) and not found(base, 'seen', part):
-        raise ValueError(f"{part['start']}秒からの話者は、声の識別だけでは決まりません。partial_view.py で画面を見てください")
+    if part['speaker'] and not NOT_A_NAME.search(part['speaker']):
+        return
+    raise ValueError(f"{part['start']}秒からの話者を答えてください。空欄や「不明」では進めません。"
+                     f'画面を出しました。開いて、映っている人と前後の会話から1人に決めてください: {look(base, part)}')
 
 
 def unsupported_names(base, turns):

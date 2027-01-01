@@ -10,13 +10,16 @@ from evidence import record
 
 def view(recording, start, end, image):
     recording = Path(recording).resolve()
-    base = recording/json.loads((recording/'output/metadata.json').read_text())['initial']
+    # 文字起こしの途中は output/ がないか、別の一次認識を指すため、一次認識のフォルダも直接受け取る。
+    base = recording if (recording/'processing.json').is_file() else (
+        recording/json.loads((recording/'output/metadata.json').read_text())['initial'])
     info = json.loads((base/'processing.json').read_text())
-    if not 0 <= start < end <= info['duration']:
+    last = min(end, info['duration'])  # 最後の発言は、前後1秒を足すと録画の終わりを越える
+    if not 0 <= start < last:
         raise ValueError('開始・終了秒が録画の範囲外です')
-    lines = int((end-start)*2/3)+1
+    lines = int((last-start)*2/3)+1
     Path(image).unlink(missing_ok=True)
-    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(start), '-t', str(end-start),
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', str(start), '-t', str(last-start),
                     '-i', media(info['source']), '-vf', f'fps=2,scale=640:-2,tile=3x{lines}',
                     '-frames:v', '1', str(image)], check=True)
     if not Path(image).is_file():
@@ -26,7 +29,7 @@ def view(recording, start, end, image):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ')
+    parser.add_argument('recording', type=Path, help='録画の保存ディレクトリ、または一次認識のフォルダ')
     parser.add_argument('start', type=float)
     parser.add_argument('end', type=float)
     parser.add_argument('image', type=Path, help='一時フォルダに作る画像')

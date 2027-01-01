@@ -6,8 +6,9 @@ from pathlib import Path
 from evidence import totals
 from local_quality_review import revise_output
 from quality import PENDING_READ, UNKNOWN_SOUND, needs_check, open_notes, rewritten, rows
+from speaker_look import look
 from speakers import recording_tracks, surroundings, voice_owners
-from transcribe import save
+from transcribe import has_video, save, spoken
 
 
 def remaining(base, turns):
@@ -16,7 +17,9 @@ def remaining(base, turns):
         return []
     spans, owners = recording_tracks(base), voice_owners(turns)
     return [dict(line=number, start=turn['start'], end=turn['end'], speaker=turn['speaker'], text=turn['text'],
-                 flags=turn.get('flags', []), notes=open_notes(turn), **surroundings(turns, number, spans, owners))
+                 flags=turn.get('flags', []), notes=open_notes(turn),
+                 **({'screen': str(look(base, turn))} if spoken(turn) and not turn['speaker'] and has_video(base) else {}),
+                 **surroundings(turns, number, spans, owners))
             for number, turn in waiting]
 
 

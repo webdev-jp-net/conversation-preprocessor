@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 
 from drive_media import media, serve
 from local_quality_review import output_version, recording_lock
-from quality import SHARE_TEXT, gate, install_release, rows, write_draft
+from quality import NOT_A_NAME, SHARE_TEXT, gate, install_release, rows, write_draft
 from review_pages import pages
 from transcribe import exit_on_signal, has_video, save, stamp
 
@@ -251,7 +251,7 @@ def place(turns, changes, duration, reply):
             raise ValueError(f'after は0から{len(turns)}までの行番号、speaker は名前で指定してください')
         name = entry['speaker']
         if (not isinstance(name, str) or not name.strip() or name != name.strip() or '\n' in name
-                or re.search('不明|未特定|^話者|^Speaker', name, re.I)):
+                or NOT_A_NAME.search(name)):
             raise ValueError('speaker には共有した人の名前を会話から読んで必ず書いてください')
     if len(marks) != len(changes):
         raise ValueError(f'marks は見つかった切り替わりと同じ{len(changes)}件を同じ順に指定してください')

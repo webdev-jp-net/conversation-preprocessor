@@ -45,41 +45,89 @@ def refuse_claims(notes, old):
         raise ValueError(f'「{HEARD}」「{CONTEXT}」はプログラムが付ける印です。申し送りには書けません')
 
 
-def review_notes(draft):
-    """Require a decision for every remaining note against the current transcript."""
+def undecided(turn):
+    """通常の発言のうち、話者がまだ決まっていない行かどうか。"""
+    if (not spoken(turn) or not norm(turn['text']) or turn['text'] == UNKNOWN_SOUND or 'gap' in turn.get('flags', [])
+            or checked(turn)):
+        return False
+    return (not known_speaker(turn) or SPEAKER_PENDING in turn.get('flags', [])
+            or any(note['category'] == '話者' for note in open_notes(turn)))
+
+
+def known_speaker(turn):
+    """話者名を返す。名前の代わりに入っている声の識別子は、名前として扱わない。"""
+    speaker = turn.get('speaker', '')
+    return '' if speaker == turn.get('voice') else speaker
+
+
+def review_notes(base, draft):
+    """Require a decision for every remaining note and every open speaker against the current transcript."""
+    from evidence import check_speaker, needs_look
+    from local_review import update
+    from speaker_look import look
+    from speakers import prune_anchors, recording_tracks, voice_owners
+
     turns = rows(draft/'transcript.jsonl')
-    pending = {str(n): turn for n, turn in enumerate(turns, 1) if turn.get('notes')}
-    if not pending:
+    # 応答で申し送りを消しても確認を省けないよう、話者が決まっていない行は応答の前に決める。
+    unsettled = {n for n, turn in enumerate(turns, 1) if undecided(turn)}
+    spans = recording_tracks(base) if unsettled else []
+    owners = voice_owners(turns)
+    asked = [n for n, turn in enumerate(turns, 1) if open_notes(turn) or n in unsettled and needs_look(
+        base, dict(turn, speaker=known_speaker(turn)), spans, owners)]
+    if not asked:
         print('NOTES_CHECK OK（該当なし）', flush=True)
         return False
-    updates = {}
-    for number, turn in pending.items():
-        validate_notes(turn['notes'])
+    before = json.dumps(turns, ensure_ascii=False)
+    for n in asked:
+        number, turn = str(n), turns[n-1]
+        old = turn.get('notes', [])
+        validate_notes(old)
         print('NOTES_CHECK', json.dumps({'line': number, **turn}, ensure_ascii=False), flush=True)
         print('現在の本文・話者・区切りと照合し、解消済みは除き、未解決は保持または更新してください。'
               '応答例: ' + json.dumps({'line': number, 'notes': []}, ensure_ascii=False), flush=True)
+        if n in unsettled:
+            print('話者が決まっていない行です。話者名を speaker に指定してください。'
+                  '「話者」の申し送りは残せません。ここで1人に決めます。'
+                  '複数人の発言が混ざる行は、主に話している人を指定し、「区切り」の申し送りを残します。'
+                  '応答例: ' + json.dumps({'line': number, 'speaker': '名前太郎', 'notes': []}, ensure_ascii=False), flush=True)
+            if not known_speaker(turn) and has_video(base):
+                try:
+                    print('SPEAKER_LOOK', look(base, turn), flush=True)
+                except ValueError as exc:
+                    print('SPEAKER_LOOK', exc, flush=True)
         while True:
             try:
                 reply = json.loads(input())
-                if (not isinstance(reply, dict) or reply.keys() != {'line', 'notes'}
+                if (not isinstance(reply, dict) or not {'line', 'notes'} <= reply.keys() <= {'line', 'notes', 'speaker'}
                         or reply['line'] != number):
                     raise ValueError('表示された行番号と確認後の申し送り一覧を指定してください')
                 validate_notes(reply['notes'])
-                refuse_claims(reply['notes'], turn['notes'])
-                updates[number] = reply['notes']
+                refuse_claims(reply['notes'], old)
+                named = {number: reply['speaker']} if 'speaker' in reply else {}
+                if not all(isinstance(name, str) and name.strip() for name in named.values()):
+                    raise ValueError('speaker には話者名を指定してください')
+                if has_video(base) and any(note['category'] == '話者' for note in open_notes(reply)):
+                    raise ValueError('「話者」の申し送りは残せません。ここで話者を1人に決めてください')
+                if n in unsettled or named:
+                    spans = spans or recording_tracks(base)
+                    # 決まっていない行は、今の名前のままにする場合も、名前を答えさせる。
+                    speaker = reply.get('speaker', '' if n in unsettled else known_speaker(turn)).strip()
+                    check_speaker(base, dict(turn, speaker=speaker), spans, voice_owners(turns), final=True)
+                update(turns, {'corrections': {}, 'lines': named, 'notes': {number: reply['notes']}}, n, 'LOCAL_TEXT')
+                if named:
+                    turns[n-1]['flags'] = [flag for flag in turns[n-1].get('flags', []) if flag != SPEAKER_PENDING]
                 break
             except ValueError as exc:
                 print('NOTES_CHECK 再送', exc, flush=True)
-    changed = False
-    for number, notes in updates.items():
-        turn = pending[number]
-        if notes != turn['notes']:
-            changed = True
-            if notes:
-                turn['notes'] = notes
-            else:
-                turn.pop('notes')
+    changed = json.dumps(turns, ensure_ascii=False) != before
     if changed:
+        path = draft/'speakers.json'
+        anchors = json.loads(path.read_text()) if path.exists() else {}
+        for turn in turns:
+            if turn.get('speaker_hint') and turn.get('speaker'):
+                anchors.setdefault(turn['speaker'], [])
+        prune_anchors(turns, anchors)
+        save(path, anchors)
         write_draft(draft, turns)
     print('NOTES_CHECK OK', flush=True)
     return changed
@@ -109,6 +157,7 @@ def screen_note(screen, turn):
 UNKNOWN_SOUND = '［判別不明音］'
 
 SPEAKER_PENDING = '話者照合待ち'
+NOT_A_NAME = re.compile('不明|未特定|^話者|^Speaker', re.I)  # 人の名前として受け付けない語
 PENDING_READ = 'read_through_pending'  # 言葉を入れた後の通読がまだの成果物の印
 
 
@@ -123,7 +172,8 @@ def needs_check(turn):
 
 
 def checked(turn):
-    return any(note['detail'].startswith(HEARD) for note in turn.get('notes', []))
+    """話者を確かめ終えた行かどうか。言葉を聞いた印は、話者を確かめたことにしない。"""
+    return any(note['category'] == '話者' and note['detail'].startswith(HEARD) for note in turn.get('notes', []))
 
 
 SHARE_TEXT = {'start': '［画面共有開始］', 'end': '［画面共有終了］'}
@@ -338,7 +388,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         if 'speakers' in t:
             issues['話者の並びの残り'].append(n)
         anchors=speakers.get(name,[])
-        if not name or re.search('不明|未特定|^話者|^Speaker',name,re.I) or not any(
+        if not name or NOT_A_NAME.search(name) or not any(
             isinstance(x,(int,float)) and 0<=x<duration for x in anchors):
             issues['話者未確認'].append(n)
         if not norm(t['text']):
@@ -605,7 +655,7 @@ def main():
     if args.render:
         if draft==base:
             p.error('原データとは別の改訂先を指定してください')
-        review_notes(draft)
+        review_notes(base, draft)
         write_draft(draft, rows(draft/'transcript.jsonl'))
     if args.confirm_silence:
         confirm_silence(base, draft, args.confirm_silence)

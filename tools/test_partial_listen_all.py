@@ -62,11 +62,10 @@ class PartialListenAllTest(unittest.TestCase):
         claim = [dict(good[0], notes=[{'category': '話者', 'detail': '原音確認済み。画面と声では決まらない'}])]
         guess = [dict(good[0], speaker='乙')]
         blank = [dict(start=5., end=6., speaker='', text='どうも。'), dict(start=6., end=7., speaker='', text='はい。')]
-        unseen = [dict(blank[0], speaker='丙'), dict(blank[1], speaker='甲')]
-        replies = [{'lines': {'3': answer}} for answer in (None, [], claim, guess, unseen, blank, good)]
+        replies = [{'lines': {'3': answer}} for answer in (None, [], claim, guess, blank, good)]
         said, shown = self.fill(hear, *replies, turns=only, known=[[1.5, 2.5]], seen=False)
         self.assertEqual(said[-1], (5., '', 'どうも。'))
-        for reason in ('発言を指定してください', '取り除けません', 'プログラムが付ける印', '画面を見てください', '甲だけの声です'):
+        for reason in ('発言を指定してください', '取り除けません', 'プログラムが付ける印', '甲だけの声です'):
             self.assertIn(reason, shown)
 
     def test_words_that_belong_to_the_neighbours_can_be_dropped(self):

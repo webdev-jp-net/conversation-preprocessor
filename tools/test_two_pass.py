@@ -1,6 +1,7 @@
 """Verify first-pass publication order using the local synthetic fixture."""
 from argparse import Namespace
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -153,10 +154,18 @@ class TwoPassTest(unittest.TestCase):
                                       env=reader_double.environment(td))
             finish = [dict(done=True), {'join':[], 'break':[]}, dict(corrections={}),
                       dict(shared=[]), dict(issues=[])]
-            first = run_review(*finish)
+            # 名前を付けずに進めると、その時の画面が出て、名前を答えるまで出力されない。
+            refused = run_review(*finish[:-1], dict(line='1', notes=[]))
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertFalse(output.exists())
+            shown = re.search(r'^SPEAKER_LOOK (.+\.png)$', refused.stdout, re.M)
+            assert shown, refused.stdout
+            self.assertTrue(Path(shown[1]).read_bytes().startswith(b'\x89PNG'))
+            self.assertIn('NOTES_CHECK 再送', refused.stdout)
+            first = run_review(*finish[:-1], dict(line='1', speaker='名前三郎', notes=[]), finish[-1])
             self.assertEqual(first.returncode, 0, first.stderr)
             transcript = output/'transcript.md'
-            self.assertIn('speaker_0', transcript.read_text())
+            self.assertIn('名前三郎', transcript.read_text())
             second = run_review(dict(voices={'speaker_0':'名前次郎'}), *finish)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout.count('SPEAKER_REVIEW'), 2)

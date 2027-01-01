@@ -8,7 +8,7 @@ from pathlib import Path
 import local_reader
 from local_quality_review import output_version, recording_lock
 from local_review import read_through
-from quality import PENDING_READ, gate, install_release, rows, write_draft
+from quality import PENDING_READ, gate, install_release, review_notes, rows, write_draft
 from supplement import read_text, supplied
 from transcribe import save
 
@@ -53,6 +53,7 @@ def main():
                                t.get('speaker_hint') and t['speaker'] == name for t in turns)}
                 (draft/'speakers.json').write_text(json.dumps(anchors, ensure_ascii=False)+'\n')
                 write_draft(draft, turns)
+                review_notes(base, draft)
                 metadata = json.loads((draft/'metadata.json').read_text())
                 if metadata.pop(PENDING_READ, None):
                     save(draft/'metadata.json', metadata)
@@ -61,6 +62,9 @@ def main():
                 if output_version(output) != version:
                     raise RuntimeError('実行中に成果物が別の処理で更新されました')
                 install_release(draft, output)
+    except EOFError:
+        print('LOCAL_READ_THROUGH 中止 出力前の確認に応答がなかったため、既存の成果物を維持します', flush=True)
+        return 2
     except RuntimeError as exc:
         print('LOCAL_READ_THROUGH 中止', str(exc), flush=True)
         return 2

@@ -95,7 +95,8 @@ class QualityTest(unittest.TestCase):
         save(self.base/'processing.json', info)
         doubts = (dict(notes=[{'category': '本文・辞書', 'detail': '語を原音で確認する'}]),
                   dict(notes=[{'category': '話者', 'detail': '声を確認する'}]),
-                  dict(flags=['話者照合待ち']), dict(speaker=''))
+                  dict(flags=['話者照合待ち']), dict(speaker=''),
+                  dict(speaker='', notes=[{'category': '本文・辞書', 'detail': '原音確認済み。聞き取った言葉を記載'}]))
         settled = dict(speaker='', notes=[{'category': '話者', 'detail': '原音確認済み。画面と声では決まらない'}])
         original = dict(self.turns[0])
         for change, code in (*((doubt, 2) for doubt in doubts), (settled, 0), ({}, 0)):
