@@ -194,10 +194,8 @@ def continues(left, right):
             and not any(t.get('overlap') or t.get('share') or t['text'] == UNKNOWN_SOUND for t in (left, right)))
 
 
-def render(turns):
-    paragraphs, cues = [], []
-    groups: list[tuple[float,float,list[str]]] = []
-    # Keep source boundaries for alignment, join confirmed continuations for readers.
+def joined(turns):
+    """続きの行を1発言1行にまとめる。元の行ごとの認識区間は segments に残す。"""
     display: list[dict] = []
     shown: list[dict] = []  # 各行が入っている display の要素
     for i,t in enumerate(turns):
@@ -209,14 +207,39 @@ def render(turns):
             own = [d for d in display[at:] if d.get('speaker') == t['speaker']]
             display[at:] = [d for d in display[at:] if d.get('speaker') != t['speaker']]
             for part in (*own, t):
-                if part.get('screens'):
-                    block['screens'] = block.get('screens', []) + part['screens']
                 block['text'] += part['text']
                 block['end'] = max(block['end'], part['end'])
+                for key in ('screens', 'notes', 'alternatives', 'flags', 'emote'):
+                    if part.get(key):
+                        have = block.get(key, [])
+                        block[key] = have + [v for v in part[key] if key == 'screens' or v not in have]
+                if 'segment' in part:
+                    parts = block.get('segments', [block['segment']] if 'segment' in block else [])
+                    block['segments'] = parts + part.get('segments', [part['segment']])
+                if 'recognized_interval' in part and 'recognized_interval' in block:
+                    x, y = block['recognized_interval'], part['recognized_interval']
+                    block['recognized_interval'] = [min(x[0], y[0]), max(x[1], y[1])]
             shown.append(block)
         else:
             display.append(t.copy())
             shown.append(display[-1])
+    last = None
+    for t in display:
+        t.pop('join_previous', None)
+        if t.get('share') or isolated(t):
+            continue
+        # まとめた発言の途中に入った別の人の声は、同時の発言になる。
+        if last and 'segments' in last and t['start'] < last['end'] and t.get('speaker') != last.get('speaker'):
+            t['overlap'] = True
+        if last is None or t['end'] > last['end']:
+            last = t
+    return display
+
+
+def render(turns):
+    paragraphs, cues = [], []
+    groups: list[tuple[float,float,list[str]]] = []
+    display = joined(turns)
     for turn in display:
         start, end = stamp(turn['start']), stamp(turn['end'])
         speaker = turn.get('speaker') or '→'.join(turn.get('speakers', [])) or '話者未特定'
@@ -377,9 +400,11 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             last = max(last,b)
             previous_speech = t
             key = t.get('segment',t.get('id'))
-            by_id[key].append(t)
-            if key not in ids:
-                issues['存在しない区間'].append(n)
+            # 続きをまとめた行は、元の行ごとの区間を segments に持つ。
+            for part in t.get('segments', [key]):
+                by_id[part].append(t)
+                if part not in ids:
+                    issues['存在しない区間'].append(n)
         name=t.get('speaker','').strip()
         if t['text'] == UNKNOWN_SOUND:
             if reaction or key not in unrecognized or name and t.get('speakers'):
@@ -411,7 +436,9 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
             continue
         if group and r['id'] not in unrecognized and not any(norm(t['text']) for t in group):
             issues['空の文字起こし'].append(r['id'])
-        if not group or any(t['start']<r['start']-.3 or t['end']>r['end']+.3 for t in group):
+        if not group or any(
+                t['start']>r['end']+.3 or t['end']<r['start']-.3 if 'segments' in t
+                else t['start']<r['start']-.3 or t['end']>r['end']+.3 for t in group):
             issues['発話欠落・対応ずれ'].append(r['id'])
         if draft != base:
             for c in r.get('candidates',[]):
@@ -498,9 +525,23 @@ def fingerprint(output):
     return hashlib.sha256((output/'transcript.jsonl').read_bytes()).hexdigest()
 
 
+def one_line_per_speech(turns, md):
+    """transcript.jsonl の1行と transcript.md の1発言が、同じ順に1対1で一致しなければ止める。"""
+    speeches = [render([{k: v for k, v in t.items() if k != 'join_previous'}])[0] for t in turns]
+    if any(t.get('join_previous') for t in turns) or '\n'.join(speeches) != md:
+        raise ValueError('transcript.jsonl の行と transcript.md の発言が一致しません')
+
+
 def install_release(stage: Path, dest: Path) -> None:
     if not run_by_a_tool():
         raise RuntimeError('文字起こしは tools/ のコマンドで直してください。その場で書いた処理からは置き換えられません')
+    # 利用者に渡す発言データも、本文と同じ1発言1行にする。
+    turns = rows(stage/'transcript.jsonl') if (stage/'transcript.jsonl').is_file() else []
+    if any(t.get('join_previous') for t in turns):
+        write_draft(stage, joined(turns))
+        turns = rows(stage/'transcript.jsonl')
+    if turns:
+        one_line_per_speech(turns, (stage/'transcript.md').read_text())
     install_tree(stage, dest, 'output')
     if (dest.parent/'work/local-only').is_dir() and (dest/'transcript.jsonl').is_file():
         (dest.parent/'work/local-only/transcript.sha256').write_text(fingerprint(dest)+'\n')

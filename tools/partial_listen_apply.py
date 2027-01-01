@@ -86,11 +86,24 @@ def replace(turns, line, parts):
     return changed
 
 
+def keep_segments(old, fresh, windows):
+    """続きをまとめた行が持つ認識区間を、書き換えた後の発言に時刻で振り分ける。"""
+    spans = {w['id']: (w['start'], w['end']) for w in windows}
+    for turn in fresh:
+        # 区間の境目の発言が漏れないよう、検査と同じ0.3秒の幅を持たせる。
+        found = [s for s in old['segments']
+                 if spans[s][0]-.3 <= turn['end'] and turn['start'] <= spans[s][1]+.3]
+        if found:
+            turn['segment'], turn['segments'] = found[0], found
+
+
 def apply(recording, line, parts):
     def edit(stage, base):
         turns = rows(stage/'transcript.jsonl')
         changed = replace(turns, line, parts)
         check_parts(base, turns, line, parts)
+        if 'segments' in turns[line-1]:
+            keep_segments(turns[line-1], changed[line-1:line-1+len(parts)], rows(base/'transcript.jsonl'))
         turns = changed
         for turn in turns[line-1:line-1+len(parts)]:
             settle_speaker(turn)

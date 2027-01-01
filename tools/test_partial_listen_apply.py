@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quality import UNKNOWN_SOUND, rows, write_draft
-from partial_listen_apply import apply, replace
+from partial_listen_apply import apply, keep_segments, replace
 
 
 def turns():
@@ -21,6 +21,13 @@ PARTS = [dict(start=2., end=3., speaker='甲', text='そう。', notes=NOTE),
 
 
 class ReplaceTest(unittest.TestCase):
+    def test_a_joined_line_keeps_every_recognized_interval(self):
+        windows = [dict(id=0, start=0., end=2.), dict(id=1, start=3., end=5.)]
+        fresh = [dict(start=0., end=1.5, segment=0), dict(start=3.5, end=5., segment=0)]
+        keep_segments(dict(segment=0, segments=[0, 0, 1]), fresh, windows)
+        self.assertEqual([t['segments'] for t in fresh], [[0, 0], [1]])
+        self.assertEqual([t['segment'] for t in fresh], [0, 1])
+
     def test_split(self):
         old = turns()
         new = replace(old, 2, PARTS)

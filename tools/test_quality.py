@@ -167,6 +167,36 @@ class QualityTest(unittest.TestCase):
             out.write('\n')
         self.assertTrue(quality.rewritten(dest))
 
+    def test_release_has_one_line_per_speech(self):
+        import quality
+        dest = self.base.parent/'output'
+        base = dict(flags=[], speaker='甲')
+        turns = [dict(base, segment=0, start=0., end=1., text='ケ'),
+                 dict(text='（笑）', start=.5, end=.9, speaker='乙', emote=['笑'], flags=[]),
+                 dict(base, segment=0, start=1., end=2., text='ー', join_previous=True),
+                 dict(base, segment=1, start=2., end=3., text='ブル。', join_previous=True)]
+        quality.write_draft(self.draft, turns)
+        before = (self.draft/'transcript.md').read_text()
+        with self.assertRaisesRegex(ValueError, '一致しません'):
+            quality.one_line_per_speech(turns, before)
+        quality.install_release(self.draft, dest)
+        released = quality.rows(dest/'transcript.jsonl')
+        self.assertEqual([t['text'] for t in released], ['ケーブル。', '（笑）'])
+        self.assertEqual((released[0]['end'], released[0]['segments']), (3., [0, 0, 1]))
+        self.assertEqual((dest/'transcript.md').read_text(), before)
+        quality.one_line_per_speech(released, before)
+
+    def test_mismatched_release_is_refused(self):
+        import quality
+        dest = self.base.parent/'output'
+        shutil.copytree(self.draft, dest)
+        before = (dest/'transcript.jsonl').read_bytes()
+        with (self.draft/'transcript.md').open('a') as out:
+            out.write('\n**00:00:09　甲**  \n本文だけにある発言。\n')
+        with self.assertRaisesRegex(ValueError, '一致しません'):
+            quality.install_release(self.draft, dest)
+        self.assertEqual((dest/'transcript.jsonl').read_bytes(), before)
+
     def test_failed_exchange_preserves_output(self):
         from quality import install_release
         from unittest.mock import patch
