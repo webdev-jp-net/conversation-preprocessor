@@ -1,22 +1,10 @@
 """指定した発言を修正、または利用者の指定で削除する。"""
 import argparse
-import json
-import os
-from datetime import datetime
 from pathlib import Path
 
+from line_edit import LOG, append_log, insert, save_speakers
 from local_quality_review import revise_output
 from quality import UNKNOWN_SOUND, rows, write_draft
-
-LOG = 'work/fix_line.jsonl'  # いつ、何のために、どの行をどう直したか
-
-
-def append_log(recording, why, **entry):
-    with (recording/LOG).open('a', encoding='utf-8') as log:
-        log.write(json.dumps(dict(at=datetime.now().astimezone().isoformat(timespec='seconds'),
-                                  why=why, **entry), ensure_ascii=False)+'\n')
-        log.flush()
-        os.fsync(log.fileno())
 
 
 def fix(recording, line, text, why, *, remove=False, restore=False):
@@ -39,11 +27,11 @@ def fix(recording, line, text, why, *, remove=False, restore=False):
                 raise ValueError('削除ログと指定した本文が一致しません')
             if any(t['start'] == saved['start'] and t['speaker'] == saved['speaker'] for t in turns):
                 raise ValueError('同じ時刻に同じ話者の発言があります')
-            index = next((i for i,t in enumerate(turns) if t['start'] > saved['start']), len(turns))
-            turns.insert(index, saved)
+            index = insert(turns, saved)
             changed.append(dict(line=index+1, start=saved['start'], speaker=saved['speaker'],
                                 before=None, after=text, restored_from=line))
             write_draft(stage, turns)
+            save_speakers(stage, turns, [saved['speaker']])
             return
         if not 1 <= line <= len(turns):
             raise ValueError('行番号が文字起こしの範囲外です')
@@ -57,6 +45,7 @@ def fix(recording, line, text, why, *, remove=False, restore=False):
             changed[0]['deleted'] = turn
             append_log(recording, why, action='削除前の保存', line=line, snapshot=turn)
             turns.pop(line-1)
+            save_speakers(stage, turns, [])
         else:
             turn['text'] = text
         write_draft(stage, turns)

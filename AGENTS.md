@@ -9,6 +9,7 @@ Google Drive にアクセスする場合は、フォルダの確認を含め、�
 - 既存の文字起こしの品質改善や作り直しの依頼は [文字起こしの品質改善](docs/transcription/LOCAL_QUALITY.md) を最初に読み、台帳で対象を特定して `tools/local_quality_review.py` を起動する。TODO は起動後に表示される `QUALITY_PLAN` の文言をそのまま使う。計画済みの場合は表示された項目で置き換える。違和感収集、全件の修正候補作成、別担当による採否判定、修正反映を各工程に分ける。
 - 「通読改善」を依頼されたら、台帳で対象の文字起こしを特定し、`python3 tools/local_read_through.py 録画の保存ディレクトリ` を対話入力を開いたまま実行する。`LOCAL_MAIN_READ` が出たら、あなた自身が全文を読み、会議全体を理解して直す（[通読改善](docs/transcription/LOCAL.md#通読改善)）。利用者に途中で確認を求めない。単に「通読して」と言われた場合は本文を読むだけで、これを起動しない。
 - 「読者レビュー」は[読者レビュー](docs/transcription/READER_REVIEW.md)に従う。予備知識のないサブエージェントに成果物の本文と、本文が参照する画面を読ませ、感想と止まった場所を伝える。文字起こしは変更しない。
+- できあがった文字起こしの行を直すときは、言葉は[1行だけを直す](docs/transcription/LOCAL.md#1行だけを直す)、抜けは[抜けたセリフを足す](docs/transcription/LOCAL.md#抜けたセリフを足す)、区切りと話者は[区切りと話者を直す](docs/transcription/LOCAL.md#区切りと話者を直す)に従う。ほかのコマンドやその場のスクリプトで代用しない。音声判定の途中では音声判定の手順に従う。
 - シリーズの登録、台帳の更新、所在の確認は [台帳の運用](docs/catalog/RUNBOOK.md)。
 - 「文字起こしをして」は[文字起こしの手順](docs/transcription/LOCAL.md)と[話者判定の周回](docs/transcription/SPEAKERS.md)に従い、`--speaker-review` で進める。音声のみの素材も扱う。補助書き起こしは任意で、正解文に指定しない。
 - 既存の文字起こしの「音声判定」「原音照合」は[音声判定](docs/transcription/RUNBOOK.md#音声判定)に従う。Codexの会話で行い、Astraは音を聞く1か所ごとに呼ぶ。

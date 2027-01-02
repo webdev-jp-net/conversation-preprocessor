@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 from evidence import check_parts, settle_speaker
+from line_edit import keep_segments, place_screens, save_speakers
 from local_quality_review import revise_output
 from quality import UNKNOWN_SOUND, needs_check, rows, validate_notes, write_draft
-from speakers import prune_anchors
-from transcribe import exit_on_signal, norm, save, spoken
+from transcribe import exit_on_signal, norm, spoken
 
 
 def regroup(turns, selected, groups, a, b):
@@ -71,11 +71,7 @@ def replace(turns, line, parts):
     changed = regroup(turns, {line: plain}, [{'lines': [line], 'parts': bare}], old['start'], old['end'])
     # 声の識別と、直前の行とのつながりは、書き換えた後も先頭の発言に残す。
     changed[line-1].update({key: old[key] for key in ('voice', 'join_previous') if key in old})
-    # 画像は、その時刻に話していた発言に付け直す。
-    fresh = changed[line-1:line-1+len(parts)]
-    for screen in screens or []:
-        turn = next((t for t in fresh if screen['at'] < t['end']), fresh[-1])
-        turn.setdefault('screens', []).append(screen)
+    place_screens(changed[line-1:line-1+len(parts)], screens or [])
     if old.get('overlap'):
         changed[line-1].setdefault('overlap', True)
     for turn, part in zip(changed[line-1:], parts):
@@ -84,17 +80,6 @@ def replace(turns, line, parts):
         if notes:
             turn['notes'] = notes
     return changed
-
-
-def keep_segments(old, fresh, windows):
-    """続きをまとめた行が持つ認識区間を、書き換えた後の発言に時刻で振り分ける。"""
-    spans = {w['id']: (w['start'], w['end']) for w in windows}
-    for turn in fresh:
-        # 区間の境目の発言が漏れないよう、検査と同じ0.3秒の幅を持たせる。
-        found = [s for s in old['segments']
-                 if spans[s][0]-.3 <= turn['end'] and turn['start'] <= spans[s][1]+.3]
-        if found:
-            turn['segment'], turn['segments'] = found[0], found
 
 
 def apply(recording, line, parts):
@@ -108,12 +93,7 @@ def apply(recording, line, parts):
         for turn in turns[line-1:line-1+len(parts)]:
             settle_speaker(turn)
         write_draft(stage, turns)
-        anchors = json.loads((stage/'speakers.json').read_text())
-        for part in parts:
-            if part['speaker']:
-                anchors.setdefault(part['speaker'], [])
-        prune_anchors(turns, anchors)
-        save(stage/'speakers.json', anchors)
+        save_speakers(stage, turns, [part['speaker'] for part in parts])
 
     code = revise_output(recording, edit)
     if not code:

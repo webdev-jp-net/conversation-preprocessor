@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quality import UNKNOWN_SOUND, rows, write_draft
-from partial_listen_apply import apply, keep_segments, replace
+from line_edit import keep_segments
+from partial_listen_apply import apply, replace
 
 
 def turns():

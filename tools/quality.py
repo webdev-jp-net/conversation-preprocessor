@@ -360,6 +360,7 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
     last = 0.0
     last_start = 0.0
     previous_speech: dict | None = None
+    ongoing: list[dict] = []  # まだ続いている発言
     sharing = False
     speakers = json.loads((draft/'speakers.json').read_text()) if (draft/'speakers.json').exists() else {}
     if draft != base:
@@ -380,10 +381,11 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         a,b = t['start'],t['end']
         reaction = isolated(t)
         share = t.get('share')
-        simultaneous = (previous_speech is not None and t.get('overlap') is True
-                        and previous_speech['start'] <= a < previous_speech['end']
-                        and bool(t.get('speaker')) and bool(previous_speech.get('speaker'))
-                        and t['speaker'] != previous_speech['speaker'])
+        ongoing = [other for other in ongoing if a < other['end']]
+        # 直前の発言が終わっていれば、まだ続いている発言のすべてと別の人であること。
+        others = [previous_speech] if previous_speech in ongoing else ongoing
+        simultaneous = (t.get('overlap') is True and bool(t.get('speaker'))
+                        and all(other.get('speaker') and other['speaker'] != t['speaker'] for other in others))
         if (not 0 <= a < b <= duration or a < last_start or stamp(a) == stamp(b)
                 or (spoken(t) and a < last and not simultaneous)):
             issues['時刻逆転・重複・範囲外'].append(n)
@@ -399,9 +401,13 @@ def check(base: Path, draft: Path, reference=None, *, check_deletions=False, che
         if not reaction:
             last = max(last,b)
             previous_speech = t
+            ongoing.append(t)
             key = t.get('segment',t.get('id'))
             # 続きをまとめた行は、元の行ごとの区間を segments に持つ。
             for part in t.get('segments', [key]):
+                # null は、後から足した、認識した区間に由来しない発言。
+                if part is None and 'segment' in t:
+                    continue
                 by_id[part].append(t)
                 if part not in ids:
                     issues['存在しない区間'].append(n)
